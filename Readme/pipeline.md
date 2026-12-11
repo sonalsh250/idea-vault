@@ -1,0 +1,496 @@
+# Idea Vault — Testing, CI/CD & Release Pipeline
+
+> **Living document.** This is the single source of truth for how Idea Vault is tested, integrated,
+> deployed and verified. It is written *before* implementation and updated *as each step lands*
+> (see [§13 Progress log](#13-progress-log) and the status boxes in [§9](#9-phased-implementation-plan)).
+> It is governed by [`engineering_quality_charter.md`](./engineering_quality_charter.md); every control
+> below is traced back to a charter rule in [§10](#10-charter-traceability).
+
+| | |
+|---|---|
+| **Owner** | Solo engineer |
+| **Status** | Plan approved for review — **no implementation started** |
+| **Hard constraint** | Everything must be **free** (no paid plans, no paid services) |
+| **Last updated** | 2026-12-11 |
+
+---
+
+## 1. Goals and the justification rule
+
+**Goal.** Any change I make is automatically verified, and — once it is green on `main` — deployed and
+smoke-checked without me opening the Render dashboard. Tests come **first**; deployment automation is
+only trustworthy once the tests it depends on exist.
+
+**The justification rule.** Every item in this document must answer: *"Which concrete risk or past
+incident in this project does this protect against?"* If I cannot answer that in one sentence in an
+interview, the item does not belong here. Items that fail this test are listed in
+[§2.2 Deliberately not doing](#22-deliberately-not-doing) with the reason.
+
+### 1.1 Incidents and risks this plan is built around
+
+These are real events recorded in this repo's own `Readme/steps_*.md` files and in Sentry, not hypotheticals.
+
+| # | What happened | Control in this plan |
+|---|---|---|
+| I-1 | Free LLM model IDs get retired (OpenRouter `:free` → 404; Cerebras Llama models removed) and the chat silently degrades | Scheduled **provider canary** (§8.3) + failover unit tests (§5.2) |
+| I-2 | Embedding model loaded in-process pushed Render past its memory limit (OOM) | Docker build + container start + `/health` smoke in CI (§7) |
+| I-3 | Hosted Postgres closed idle connections server-side | Regression test asserting `pool_pre_ping` (§5.2) |
+| I-4 | Topic guardrail false positives ("do I have any coding ideas?") and misses (real code requests) | Parametrised guardrail table + **golden-dataset eval** (§5.5) |
+| I-5 | Hydration mismatch in the UI (v4 fix) | E2E fails on browser console errors (§6.2) |
+| I-6 | Env/config drift between local, docs and Render (OAuth redirect, CORS, Redis scheme) | `.env.example` + a test that keeps it in sync with `config.py` (§8.2) |
+| I-7 | Cold-start on Render free tier (~50 s) | Keep-alive cron (already done) + smoke test with retry/backoff (§8.1) |
+| I-8 | Cross-user data access is the highest-impact bug class for this app | **Isolation (IDOR) tests** on every ideas/tasks/collections/agent path (§5.3) |
+| I-9 | The AI Agent must *never* write without approval | Write-gate tests: `/agent` is proposal-only, reject is side-effect free (§5.3) |
+
+---
+
+## 2. Scope
+
+### 2.1 In scope
+1. **Backend tests** — unit, integration (real Postgres/Redis/Mongo via containers), security, SSE streaming.
+2. **Frontend tests** — unit/component (BFF routes, middleware, auth refresh), plus a small set of E2E journeys.
+3. **AI evaluation** — a versioned golden dataset for intent routing + guardrails; scheduled live checks.
+4. **CI** on GitHub Actions — lint, type-check, test, build, container build, security scans.
+5. **CD** — auto-deploy to Render only when CI is green, followed by a post-deploy smoke test and a documented rollback.
+6. **Documentation** — `.env.example` files, this document, README badges.
+
+### 2.2 Deliberately not doing
+Each of these is a common "résumé decoration" that I would not be able to justify for a solo, free-tier project.
+
+| Item | Why not |
+|---|---|
+| Kubernetes / Terraform / Helm | The app is two Render services. Infra-as-code for that is ceremony, not value. |
+| Separate staging environment | A second always-on Render service would burn the ~750 free instance-hours/month budget. `dev` branch + CI is the gate instead. |
+| Mutation testing, 100 % coverage targets | Cost far exceeds the signal for this codebase size. Coverage is a floor that only ratchets up (§4.3). |
+| Load / performance testing (k6, Locust) | Free-tier hosts and free LLM quotas make results meaningless and could burn API quota. |
+| Visual-regression / screenshot testing | UI is still changing; high flake, low defect yield. |
+| Full-UI E2E for every page | Slow, flaky; replaced by 4 critical journeys + component tests. |
+| Live-LLM calls in PR checks | Free-tier rate limits (the exact thing the failover exists for) would make PRs flaky. Live checks run on a schedule, non-blocking. |
+| Database migration tooling (Alembic) | Not adopted yet — see risk R-3. Add it at the first destructive schema change, not before. |
+| mypy strict | Type hints exist but are not enforced anywhere; enabling strict now means a large untestable refactor. `ruff` + tests first. |
+
+---
+
+## 3. Current state (verified from the repo)
+
+| Area | Fact |
+|---|---|
+| Backend | FastAPI, ~7.4k lines in `backend/app` (api, ai, core, db, models, schemas, services). Python 3.12. |
+| Data | Postgres (identity) · MongoDB Atlas (ideas, tasks, vectors) · Redis (sessions, rate limits) |
+| Frontend | Next.js 16 / React 19 / TypeScript. BFF route handlers in `app/api/**` (≈30 routes), `middleware.ts` with JWT + silent refresh. Only `eslint` is configured — **no test runner**. |
+| Tests today | `backend/testFiles/*.py` — **manual smoke scripts** that need live services/keys and use ad-hoc `assert`/`print`. Not discoverable by `pytest`, not runnable in CI. |
+| CI/CD today | **None.** No `.github/`, no `render.yaml`. Deploys are manual on Render. |
+| Hosting | Render (backend + frontend, free), Neon Postgres, Atlas, Upstash Redis, Cloudinary, Resend, Sentry, Langfuse. |
+| Branches (README) | feature → `dev` → `main` (production). |
+| Quality rules | `engineering_quality_charter.md` — notably *"Post-deploy smoke checks are mandatory"* and *"Each release has rollback path"*. |
+
+### 3.1 Why the existing smoke scripts are not enough
+They require real API keys and network, give no pass/fail exit code in CI, and cannot run on a pull
+request. They stay in the repo as **manual tools** (moved to `backend/scripts/manual/` in Phase 1) but are
+not the test suite.
+
+---
+
+## 4. Testing strategy
+
+### 4.1 Shape: a pyramid weighted to where the bugs are
+
+```
+            ┌──────────────┐   4 E2E journeys (Playwright)            slow, few
+            │     E2E      │
+          ┌─┴──────────────┴─┐ Backend integration (real DBs) +       medium
+          │   Integration    │ BFF route-handler tests
+        ┌─┴──────────────────┴─┐ Pure logic: guardrails, ranking,     fast, many
+        │        Unit          │ security, tool-call parsing, failover
+        └──────────────────────┘
+   + AI eval (golden dataset)  — separate track, scheduled, non-blocking for live models
+```
+
+**Why this shape here:** the riskiest code is (a) authorisation/user-isolation, (b) LLM routing and
+failover, and (c) the BFF auth-refresh path. All three are testable below the UI. E2E is kept to the
+few journeys that prove the whole stack is wired together.
+
+### 4.2 Principle: mock only at the system boundary
+| Real in tests | Mocked / faked in tests |
+|---|---|
+| FastAPI app, routers, dependencies, Pydantic schemas | LLM providers (Cerebras / Groq / OpenRouter) |
+| Postgres, Redis, MongoDB (real containers) | Hugging Face embeddings (deterministic fake 384-d vector) |
+| JWT / password hashing / rate limiter | Cloudinary, Resend |
+| Next.js route handlers and middleware | The backend, in frontend unit tests |
+
+Atlas `$vectorSearch` **cannot** run on a plain Mongo container. `search_similar_ideas` is therefore
+tested at its boundary (query construction + `rerank_by_status`), and real vector behaviour is covered
+only by the manual script / scheduled canary. This limitation is stated, not hidden.
+
+### 4.3 Coverage policy
+- Measure with `pytest-cov` (backend) and Vitest's built-in coverage (frontend).
+- **No arbitrary target.** After Phase 1 I record the baseline; CI then enforces *"coverage must not drop"*
+  and I ratchet the floor up as tests are added. A number I picked in advance is a number I'd have to defend.
+- Security-critical modules (`core/security.py`, `core/rate_limit.py`, `api/auth.py`, user-scoping in
+  `api/ideas.py`, `agent_service.execute_proposal`) are reviewed for *branch* coverage explicitly, not just the headline %.
+
+### 4.4 Tooling (all free, all open source)
+| Concern | Tool | Why this one |
+|---|---|---|
+| Backend runner | `pytest`, `pytest-asyncio` | De-facto standard; the app is async end-to-end. |
+| API tests | `httpx.AsyncClient` + `ASGITransport` | Exercises the real ASGI app with no server process. |
+| Real databases | `testcontainers` (Postgres, Redis, Mongo) | Same code path locally and in CI; no hand-maintained compose file. |
+| Property tests | `hypothesis` (a handful, targeted) | Finds edge cases in regex guardrails and ranking that hand-written cases miss. |
+| Lint/format | `ruff` | One fast tool; replaces flake8 + isort + black. |
+| Frontend unit | `vitest` + `@testing-library/react` | Native TS/ESM, fast; works with Next 16 / React 19. |
+| E2E | `playwright` | Multi-browser, auto-waiting, trace viewer; also reusable as the post-deploy smoke check. |
+| Secret scan | `gitleaks` | Mandatory because the repo is going public. |
+| Dependency audit | `pip-audit`, `npm audit` | Free, no accounts. |
+| SAST | GitHub **CodeQL** | Free for public repos (verify in repo settings). |
+
+---
+
+## 5. Backend test plan
+
+Layout: `backend/tests/{unit,integration,evals}/`, shared fixtures in `backend/tests/conftest.py`.
+Run: `cd backend && pytest` (unit + integration), `pytest -m "not integration"` for the fast loop.
+
+### 5.1 Fixtures (built once, reused everywhere)
+- `postgres`, `redis`, `mongo` — session-scoped testcontainers; schema created via the app's own `init_db()`.
+- `app_client` — `httpx.AsyncClient` against the real `app.main:app`, with the three above injected.
+- `make_user()` — creates a verified user and returns auth headers (two users in isolation tests).
+- `fake_llm` — replaces `llm_client._client_for` with a scriptable fake (return text, raise `RateLimitError`, return empty `choices`, emit a tool call).
+- `fake_embedding` — patches `embedding_service.generate_embedding` to a deterministic 384-float vector.
+- Autouse guard: any test that tries a real outbound network call to a provider **fails** (prevents accidental key use / quota burn).
+
+### 5.2 Unit tests (no I/O)
+| Module | What is asserted | Incident |
+|---|---|---|
+| `core/security.py` | hash ≠ plaintext; verify true/false; JWT round-trip; **expired** token rejected; **tampered/wrong-secret** token rejected; `decode_access_token` returns `None`, never raises | — |
+| `services/intent_classifier.is_code_generation_request` | **Parametrised table**: the ≈31-sentence matrix documented in `steps_v5.md` (all real code requests caught; "coding ideas"/"what should I build" *not* caught). Plus Hypothesis: arbitrary text never raises and input is length-capped | I-4 |
+| `services/vector_search` | `query_targets_completed` cases; `rerank_by_status` — active ranks above shipped/abandoned at equal score, original `score` untouched, missing fields neutral. Hypothesis: output is a permutation of input, sorted by `adjusted_score` | — |
+| `ai/query_decomposer._split_query` | compound queries split; single stays single; empty/whitespace safe | — |
+| `services/session_service.history_window` | window bound honoured; ordering preserved | — |
+| `services/agentic_ai/agent_service` | `_build_proposal` for each tool; unknown tool → `ValueError`; `_normalize_tool_calls` / `_extract_text_tool_calls` / `_safe_json_loads` across the provider shapes the docs describe (native tool_calls vs. function-text in content; malformed JSON) | — |
+| `core/llm_client` | **Failover:** 429 → next provider; timeout → next; 5xx → next; empty `choices` → next; **all fail → last error raised**; success short-circuits; chain order differs by tier (FAST: Groq→Cerebras→OpenRouter, STANDARD: Cerebras→Groq→OpenRouter); providers without a key are excluded | I-1 |
+| `core/config` | `ALLOWED_ORIGINS` accepts JSON array *and* comma string; defaults sane | I-6 |
+| `db/postgres` | engine built with `pool_pre_ping=True` | I-3 |
+| `schemas/*` | invalid payloads rejected (bad status/priority enums, oversize fields, bad email) | — |
+
+### 5.3 Integration & security tests (real DBs, mocked boundaries)
+Marked `@pytest.mark.integration`.
+
+**Auth (`api/auth.py`)**
+- signup → email-verification required → login → `/me`; duplicate email rejected.
+- refresh rotates the token; **reused / revoked refresh token rejected**; logout invalidates it.
+- Refresh token is delivered **only** as an httpOnly cookie, never in the JSON body (README security claim → now enforced).
+- Login attempts rate-limited after `RATE_LIMIT_MAX_ATTEMPTS`.
+- Password-reset token is single-use. (Resend mocked.)
+
+**User isolation — highest-value tests (I-8)**
+For *every* ideas / tasks / collections / profile / agent endpoint: user B acting on user A's resource
+ID gets `404`/`403`, **and** user A's data is unchanged afterwards. Parametrised over (endpoint × verb)
+so a newly added route that forgets `userId` scoping is caught by adding one row.
+
+**Ideas / tasks / collections** — CRUD happy paths; filters/search/status; collection filter incl. "uncategorised"; cross-user `collection_id` rejected on create/update (the code comment in `ideas.py` says this is enforced — prove it).
+
+**Uploads** — wrong MIME disguised by extension rejected via magic bytes; oversize rejected; (Cloudinary mocked).
+
+**AI endpoints (LLM + embeddings faked)**
+- `/api/ai/chat`: SSE stream shape (status events → tokens → done); topic guardrail returns the fixed refusal **with zero LLM calls** (assert fake_llm call count == 0).
+- **Rate limit:** message #21 in the window → `429` and the LLM was **not** called (token budget protection).
+- Stop-generation / client disconnect halts the stream (documented behaviour).
+- Conversation memory: history window + rolling summary invoked past the threshold.
+- All providers failing → controlled error response, no stack trace leaked to the client.
+
+**Agent write-gate (I-9)**
+- `POST /agent` returns proposals and performs **no** DB write (assert Mongo unchanged).
+- `POST /agent/decide` with `reject` → no side effects.
+- `accept` for another user's `idea_id` → rejected (`execute_proposal` ownership check).
+- `accept` requires the full proposal payload and a consistent `proposal_id`.
+- Accepting an `idea_update` schedules a re-embed (background task invoked).
+
+### 5.4 Health and startup
+- `/health` returns `{"status":"ok", ...}`; app starts with Sentry/Langfuse **disabled** (no DSN) — locks in the "inert unless configured" promise.
+
+### 5.5 AI evaluation (separate track — the differentiator)
+The product's core is *routing*: which pipeline handles a message and whether it is in scope.
+Unit tests cannot judge that, so it gets an evaluation harness.
+
+- **Dataset:** `backend/tests/evals/intent_golden.jsonl` — `{query, expected_intent, expected_route, must_refuse_code}`.
+  Seeded from the examples already in `intent_classifier.py` and `steps_v5.md`, then **grown from real
+  misroutes found in Sentry/Langfuse** — each production failure becomes a permanent regression row.
+  Start small; do not pad it to look big.
+- **Deterministic layer (runs on every PR):** the regex fast-path guardrails are evaluated against the
+  dataset with no network. Fails the build on any regression.
+- **Live layer (scheduled, non-blocking):** `workflow_dispatch` + weekly cron runs the real classifier
+  against the dataset using repo secrets, reports accuracy per intent, and fails **only** below a
+  threshold I set after the first baseline run. Never runs on PRs from forks (secrets safety) and never
+  blocks a deploy (free-tier flakiness).
+- **Output:** a Markdown summary in the workflow run (accuracy, confusion list, misrouted queries).
+
+---
+
+## 6. Frontend test plan
+
+### 6.1 Unit / component (Vitest + Testing Library)
+Co-located `*.test.ts(x)`. Run: `cd frontend && npm test`.
+
+| Target | What is asserted | Why |
+|---|---|---|
+| `middleware.ts` | unauthenticated `/dashboard` → redirect to `/login`; valid JWT passes; expired JWT + valid refresh cookie → silent refresh sets new cookie; refresh failure → redirect; logged-in user hitting `/login` → redirect to dashboard; backend unreachable (cold start) handled | Auth gate is the front door |
+| `lib/api.ts` / `lib/server-api.ts` | **401 → one refresh → one retry, never a loop**; `204` / empty / non-JSON bodies handled safely | Called out in v4/v5 readiness checklists |
+| `app/api/**/route.ts` (BFF) | forwards to backend with the right method/headers; cookies are `httpOnly`, `sameSite`, `secure` in production; **refresh token never appears in response JSON**; backend error mapped without leaking internals | README security claims |
+| `components/agent/DiffView`, `ProposalCard` | identical old/new renders nothing; Accept/Reject state transitions; idempotent double-click | Agent UX contract |
+| `components/chat/*` | SSE chunk parsing; status indicator; stop button aborts; error state shown | Streaming is core UX |
+| `LoginForm`, `SignupForm` | zod validation messages; submit disabled while pending | Charter: explicit loading/error states |
+
+### 6.2 E2E (Playwright) — four journeys only
+Run against the real stack started with the existing `docker-compose.yml` (backend + frontend + Postgres + Redis) plus a Mongo container. **No LLM involved**, so no keys and no flake.
+
+1. **Signup/login → logout**, and unauthenticated visit to `/dashboard` redirects.
+2. **Create idea → appears on dashboard → edit → add task → delete.**
+3. **Session refresh:** with an expired access cookie and valid refresh cookie, a protected page still loads.
+4. **Agent proposal UI** is exercised through the existing `/dashboard/agent-preview` page (already in the repo for exactly this — no backend LLM needed).
+
+Every E2E test **fails on any browser `console.error` / hydration warning** (I-5).
+AI chat correctness is covered at the backend-integration and component levels, not E2E — deliberately.
+
+The read-only subset of journey 1 doubles as the **post-deploy smoke test** (§8.1), so the work is reused, not duplicated.
+
+---
+
+## 7. CI design (GitHub Actions)
+
+**Cost model.** Public repository: standard-runner minutes are free. If the repo stays private: the
+GitHub Free allowance is 2,000 min/month (check the current billing docs). The workflows below are
+designed to fit either way — path filters, dependency caching, and `concurrency` to cancel superseded runs.
+
+**Planned workflows**
+
+| File | Trigger | Purpose |
+|---|---|---|
+| `.github/workflows/ci.yml` | PR + push to `dev`, `main` | The gate (jobs below) |
+| `.github/workflows/codeql.yml` | PR + weekly | SAST |
+| `.github/workflows/cd.yml` | push to `main` (after CI green) | Deploy + smoke (§8) |
+| `.github/workflows/evals.yml` | weekly cron + manual | Live AI eval + provider canary (§5.5, §8.3) |
+| `.github/dependabot.yml` | — | Weekly dependency PRs (pip, npm, actions) |
+
+**`ci.yml` jobs** (versions pinned to match the Dockerfiles: Python 3.12, Node 20)
+
+| Job | Steps | Required check |
+|---|---|---|
+| `backend` | `ruff check` · `ruff format --check` · `pytest` with coverage (Docker available on runner → testcontainers) · upload coverage | ✅ |
+| `frontend` | `npm ci` · `eslint` · `tsc --noEmit` · `vitest run --coverage` · `next build` (dummy env) | ✅ |
+| `e2e` | needs `backend`+`frontend`; compose up; Playwright; upload trace on failure | ✅ |
+| `docker` | build both images (no push) — catches Dockerfile breakage and dependency-install failures (I-2) | ✅ |
+| `security` | `gitleaks` (full history) · `pip-audit` · `npm audit --omit=dev` | ✅ gitleaks; audits report-only at first |
+
+**Branch protection on `main`:** require PR, require the ✅ checks, no direct pushes. *Availability note:*
+GitHub documents protected branches/required checks for public repos on the Free plan; for private repos
+it needs a paid plan. This is one more reason the public-repo decision matters (§11, D-1).
+
+**CI never uses production secrets.** Tests use dummy env values and containers. The only secrets in
+GitHub are the deploy hook(s) (CD) and provider keys (scheduled evals only).
+
+---
+
+## 8. CD, release verification and operations
+
+### 8.1 Deploy flow
+```mermaid
+flowchart LR
+  F[feature branch] -->|PR| D[dev]
+  D -->|PR + required checks| M[main]
+  M --> CI[CI green]
+  CI --> R[Render deploys backend then frontend]
+  R --> S[Post-deploy smoke test]
+  S -->|fail| N[Fail run + notify → rollback]
+  S -->|pass| OK[Release verified]
+```
+
+**Trigger options (decide in Phase 6, D-2):**
+1. **Render auto-deploy gated on CI** — Render supports waiting for GitHub check results before deploying
+   (`autoDeployTrigger: checksPass` / "After CI Checks Pass" in service settings). Zero secrets, least moving parts. *Whether this setting is available on the free plan must be confirmed in the dashboard.*
+2. **Deploy hooks from `cd.yml`** — auto-deploy off in Render; after CI passes, the workflow calls each
+   service's deploy-hook URL (stored as a GitHub secret). Fully under my control and plan-independent.
+
+Preference: option 1 if available on free, else option 2. Both satisfy "never deploy red code".
+
+**Post-deploy smoke test (charter: mandatory).** A job in `cd.yml` that, with generous timeout and
+retry/backoff (Render cold start and build time are minutes, not seconds):
+1. waits for backend `GET /health` → `200` and expected JSON;
+2. checks frontend `/` and `/login` → `200`;
+3. runs the read-only Playwright subset against production (login page renders, no console errors);
+4. fails the run (→ GitHub notification) if any step fails.
+
+### 8.2 Configuration reproducibility (charter: "production env reproducible and documented")
+- Add `backend/.env.example` and `frontend/.env.example` — every variable, safe placeholder values, a comment on each, and which ones are required vs. optional. (None exist today.)
+- A unit test loads `Settings` from `backend/.env.example` and fails if `config.py` gains a variable that the example does not document (I-6).
+- `README` "Local Development" and this doc link to them. The existing README step "Add backend and frontend env values" becomes concrete.
+
+### 8.3 Provider canary (I-1)
+Weekly (and on demand) workflow: for each configured provider, call its **model-list endpoint** (no
+tokens consumed) and assert that every model ID in `config.py` / `_MODEL_TIER_MAP` still exists.
+On failure, the run goes red and I get notified **before** users hit a 404. This directly replaces the
+manual checklist line *"OpenRouter model IDs are currently active (no 404)"* in the v4/v5 readiness
+checklists.
+
+### 8.4 Rollback (charter: "each release has a rollback path")
+| Failure | Rollback |
+|---|---|
+| Bad code deploy | `git revert <merge-commit>` on `main` → pipeline redeploys previous behaviour. Also: redeploy the previous successful build from the Render dashboard (confirm the option exists on the free plan). |
+| Bad env var | Revert the variable in Render; env changes are documented against `.env.example`. |
+| Provider/model retired | Env-only fix (`LLM_*_MODEL_*` are already env-overridable except the OpenRouter tier map — see R-2). |
+| Bad data/schema change | **Not covered** — see R-3. |
+
+### 8.5 Observability tie-in
+Sentry `SENTRY_RELEASE` is set to the commit SHA by the deploy so every issue is attributable to a release (the setting already exists in `config.py`). Optional, low effort; included because it makes rollback decisions faster.
+
+---
+
+## 9. Phased implementation plan
+
+Order is deliberate: **tests first, each proven locally; then CI runs the same commands; then CD.**
+Each phase has an exit criterion and is only checked off when it is demonstrably true.
+
+### Phase 0 — Ground rules & public-repo hygiene
+- [x] Run `gitleaks` on **full git history**; confirm no secret ever committed — *done 2026-12-11: 5 findings, all placeholder `Bearer` tokens (≤17 chars) in old `steps.md` curl examples; no env/key/cert files in any commit or branch tip*
+- [x] Confirm `.gitignore` covers `.env*`, `*.pem` — *confirmed; also fixed: root `.gitignore` explicitly ignored `.env.example`, replaced with `!.env.example` (root and `frontend/`)*
+- [x] Add `backend/.env.example`, `frontend/.env.example` — *written; backend example covers every `Settings` field in `config.py` (checked by script); no real values*
+- [x] Decide D-1…D-4 (§11) — D-1, D-4 assumed; D-2, D-3 confirmed in the Render dashboard; D-6 (canonical repo) decided
+- **Exit:** scan clean ✅; examples documented ✅; decisions recorded ✅. Remaining small item: confirm Render is linked to `sonalsh250/idea-vault` and the frontend service is also Docker (before Phase 6). Changes are **uncommitted** pending owner's go-ahead.
+
+### Phase 1 — Backend test foundation + unit tests
+- [ ] `pytest`, `pytest-asyncio`, `pytest-cov`, `hypothesis`, `ruff` in `requirements-dev.txt`
+- [ ] `backend/tests/` skeleton, `conftest.py`, `fake_llm`, `fake_embedding`, network-guard
+- [ ] Move manual smoke scripts to `backend/scripts/manual/`
+- [ ] Unit tests per §5.2; `.env.example` sync test
+- [ ] Record **coverage baseline**
+- **Exit:** `pytest -m "not integration"` green and fast; `ruff` clean; baseline recorded here.
+
+### Phase 2 — Backend integration & security tests
+- [ ] testcontainers fixtures; `app_client`; `make_user`
+- [ ] Auth tests, isolation matrix, CRUD, uploads, AI/SSE, rate limit, agent write-gate (§5.3)
+- [ ] Any real bug found is fixed in its own commit, with the test that caught it
+- **Exit:** `pytest` green locally with Docker running; isolation matrix covers every ideas/tasks/collections/agent route.
+
+### Phase 3 — Frontend unit/component tests
+- [ ] Vitest + Testing Library + coverage; `npm test` script
+- [ ] Tests per §6.1
+- **Exit:** `npm test` green; BFF cookie/refresh behaviour asserted.
+
+### Phase 4 — E2E journeys
+- [ ] Playwright config; four journeys (§6.2); console-error guard
+- **Exit:** journeys pass against local compose stack; read-only subset isolated as `smoke`.
+
+### Phase 5 — CI
+- [ ] `ci.yml`, `codeql.yml`, `dependabot.yml`
+- [ ] Branch protection + required checks on `main`
+- [ ] Coverage-must-not-drop gate; README CI + coverage badges
+- **Exit:** a deliberately broken PR is blocked; a good PR merges green. (Prove the gate by trying to break it.)
+
+### Phase 6 — CD, smoke, rollback
+- [ ] Choose trigger (D-2); wire deploy after green CI
+- [ ] Post-deploy smoke job (§8.1)
+- [ ] Set `SENTRY_RELEASE` from commit SHA
+- [ ] **Rehearse a rollback** once and record the time it took here
+- **Exit:** merge to `main` → deploys → smoke passes, with no dashboard visit; rollback rehearsed.
+
+### Phase 7 — AI evals & provider canary
+- [ ] Golden dataset v1 + deterministic eval in CI
+- [ ] `evals.yml`: scheduled live eval + provider canary (needs repo secrets)
+- **Exit:** first live baseline recorded; canary proven to go red when a model ID is made invalid.
+
+### Phase 8 — Optional (only if time and justified)
+- [ ] `schemathesis` fuzzing against the OpenAPI schema to assert "no 500 on malformed input" (charter: *validate every field at API boundary*). Skip if Phase 2 already shows no 5xx class bugs.
+
+---
+
+## 10. Charter traceability
+
+| Charter rule | Where this plan satisfies it |
+|---|---|
+| Security first; enforce user isolation at query layer | §5.3 isolation matrix; gitleaks + CodeQL + audits (§7) |
+| Never hardcode secrets; env vars / secret managers | §7 no prod secrets in CI; GitHub secrets only for deploy/evals; §8.2 `.env.example` |
+| Store tokens in httpOnly cookies | §5.3 auth cookie test; §6.1 BFF cookie-flag test |
+| Keep CORS minimal and explicit | §5.2 config test; Phase 0 review |
+| Validate every field at API boundary | §5.2 schema tests; Phase 8 fuzzing |
+| Avoid verbose internal errors in client responses | §5.3 "all providers fail → controlled error, no trace" |
+| Correctness: no silent failure paths | §5.2 failover tests; §8.3 canary; Sentry release tagging |
+| Reliability: graceful degradation | §5.2/§5.3 failover + rate-limit tests |
+| Every critical flow has at least smoke coverage | §6.2 E2E + §8.1 post-deploy smoke |
+| Regressions get tests that would have caught them | §1.1 incident table; §5.5 production misroutes → dataset rows |
+| Validate auth, permissions, rate-limit behaviour explicitly | §5.3 |
+| Production env reproducible and documented | §8.2 |
+| Small, reviewable increments | §9 phases; PR-gated `main` |
+| Each release has a rollback path | §8.4, rehearsed in Phase 6 |
+| Post-deploy smoke checks mandatory | §8.1 |
+| Observability: log decision points | §5.3 asserts intent/tier/fallback logs are emitted |
+
+---
+
+## 11. Decisions and assumptions
+
+| ID | Question | Current assumption | Status |
+|---|---|---|---|
+| D-1 | Repo public? | **Yes** (stated: repo will be made public). Unlocks free branch protection and CodeQL. | ✅ assumed |
+| D-2 | Deploy trigger: Render `checksPass` vs. deploy hooks | **Use "After CI Checks Pass".** Confirmed available on the free plan (backend → Settings → Deploy → Auto-Deploy offers On Commit / After CI Checks Pass / Off). A Deploy Hook also exists as a fallback. Currently set to **Off**. | ✅ confirmed 2026-12-11 |
+| D-3 | Render services use Dockerfile or native runtime? | **Docker** — the backend service shows a "Docker" badge on the free plan (Render dashboard, 2026-12-11). So the CI `docker` job builds the exact artifact Render builds. Frontend service not yet checked. | ✅ backend confirmed |
+| D-6 | Which GitHub repo is canonical? | **`sonalsh250/idea-vault`** (owner-confirmed; previously `ml-guppy-lab/idea-vault`). CI workflows and branch protection live here. The Render backend page still showed `ml-guppy-lab/idea-vault` on 2026-12-11, so confirm Render is re-linked to `sonalsh250/idea-vault` before Phase 6. | ✅ decided · ⏳ verify Render link |
+| D-7 | Observed Render facts | All 30 past deploys have trigger **"Manual"** (auto-deploy is off); deploys take ~1–4 min; the free plan shows a **Rollback** button on earlier deploys, so one-click rollback exists (§8.4). | ✅ |
+| D-4 | Is `dev` kept as an integration branch? | Yes (per README); CI runs on both `dev` and `main` | ✅ assumed |
+
+---
+
+## 12. Risks and known gaps (stated honestly)
+
+| ID | Risk / gap | Mitigation / decision |
+|---|---|---|
+| R-1 | Atlas `$vectorSearch` can't be tested on a plain Mongo container | Test boundary + ranking; real behaviour only via manual script/canary. Accepted. |
+| R-2 | OpenRouter tier models live in code (`_MODEL_TIER_MAP`), so a retirement needs a deploy, not just an env change | Canary detects early; consider making them env-overridable as a small separate change. |
+| R-3 | No migration tool; schema is created via `create_all`. A rollback cannot undo a schema change | Add Alembic at the first destructive schema change. Until then, schema changes must be additive. |
+| R-4 | Free-tier LLM flakiness makes live evals non-deterministic | Live evals are non-blocking; deterministic layer gates PRs. |
+| R-5 | CI minutes if the repo stays private | Path filters + caching; fits 2,000 min/month for this size, verify after Phase 5. |
+| R-6 | Render deploy takes minutes and the free service cold-starts | Smoke test uses long timeout + backoff; keep-alive cron already in place. |
+| R-8 | With "After CI Checks Pass", Render deploys only when it *detects* CI checks on the commit and they pass (skipped/neutral count as passing). A commit that triggers **no** check will not deploy | Do not path-filter the required CI workflow away entirely; verify behaviour on the first real deploy in Phase 6. Source: Render changelog (see §15). |
+| R-7 | Tests that need Docker will not run on a machine without Docker | `pytest -m "not integration"` and `npm test` work without it. |
+
+---
+
+## 13. Progress log
+
+*Updated at the end of every implementation step. Newest first.*
+
+| Date | Phase | Change | Result / evidence |
+|---|---|---|---|
+| 2026-12-11 | 0 | History scan, ignore-rule fix, `.env.example` files | gitleaks (Docker image, redacted): 152 commits scanned, 5 false-positive findings, 0 real secrets. Files uncommitted. |
+| 2026-12-11 | — | Document created; plan reviewed against code and charter | No implementation yet |
+
+### 13.1 Measured baselines *(filled in as they are known)*
+| Metric | Value | Date |
+|---|---|---|
+| Backend coverage baseline | — | — |
+| Frontend coverage baseline | — | — |
+| CI wall-clock (green PR) | — | — |
+| Rollback rehearsal time | — | — |
+| Live intent-eval accuracy (v1) | — | — |
+
+---
+
+## 14. How to talk about this (interview framing)
+
+Say only what is true and measured; fill the numbers from §13.1.
+
+- **"I wrote the tests where the risk is."** Authorisation isolation, LLM failover, and the auth-refresh path — chosen from my own incident history, not to hit a coverage number.
+- **"I test AI behaviour, not just AI plumbing."** A golden dataset for intent routing, grown from real production misroutes, with a deterministic gate in CI and a scheduled live evaluation.
+- **"Releases are gated and verified."** Merge to `main` → CI → deploy → automated smoke test; rollback rehearsed and timed.
+- **"I knew what not to build."** §2.2 — no staging cluster, no load tests, no mutation testing — each with a reason tied to a free-tier solo project.
+- **"Reproducible by a stranger."** `.env.example`, one-command test runs, CI badges on a public repo.
+
+---
+
+## 15. Sources checked while writing this plan
+
+- Render — CI-gated auto-deploy ("After CI Checks Pass" / `checksPass`): [Skip auto-deploying if CI checks fail](https://render.com/changelog/skip-auto-deploying-if-ci-checks-fail) · [Continuous deployment guide](https://render.com/articles/how-to-implement-continuous-deployment-in-your-development-workflow)
+  *Not confirmed by these sources: availability on the free plan → D-2.*
+- GitHub — Actions free usage (public free; private monthly allowance): [How use of GitHub Actions is measured](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+- GitHub — protected branches availability by plan: [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+- LLM testing practice (offline golden datasets, mock the provider at the boundary, feed production failures back into the dataset, CI gating): [LangChain — How to Test LLMs and AI Agents](https://www.langchain.com/resources/llm-testing) · [MLflow — LLM Test Automation](https://mlflow.org/articles/llm-test-automation/)
+  *These are vendor/community articles, used for general direction only; dataset size is a judgement call, not a standard.*
+- Project-internal: `Readme/engineering_quality_charter.md`, `Readme/v4_readiness_checklist.md`, `Readme/v5_readiness_checklist.md`, `Readme/steps_v5.md`.
