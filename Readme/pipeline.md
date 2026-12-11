@@ -357,12 +357,15 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **Exit:** scan clean ✅; examples documented ✅; decisions recorded ✅. Remaining small item: confirm Render is linked to `sonalsh250/idea-vault` and the frontend service is also Docker (before Phase 6). Changes are **uncommitted** pending owner's go-ahead.
 
 ### Phase 1 — Backend test foundation + unit tests
-- [ ] `pytest`, `pytest-asyncio`, `pytest-cov`, `hypothesis`, `ruff` in `requirements-dev.txt`
-- [ ] `backend/tests/` skeleton, `conftest.py`, `fake_llm`, `fake_embedding`, network-guard
-- [ ] Move manual smoke scripts to `backend/scripts/manual/`
-- [ ] Unit tests per §5.2; `.env.example` sync test
-- [ ] Record **coverage baseline**
-- **Exit:** `pytest -m "not integration"` green and fast; `ruff` clean; baseline recorded here.
+- [x] `pytest`, `pytest-asyncio`, `pytest-cov`, `hypothesis`, `ruff` in `backend/requirements-dev.txt`; config in `backend/pyproject.toml`
+- [x] `backend/tests/` skeleton, `conftest.py` (env isolation from `.env.example` + dummy secrets; network guard), `tests/fakes.py` (`FakeLLM`, error/response builders), `fake_llm` + `fake_embedding` fixtures
+- [x] Move manual smoke scripts to `backend/scripts/manual/` (+ README; run paths updated)
+- [x] Unit tests per §5.2 + classifier parsing/fallback tests; `.env.example` sync test — 8 test modules
+- [x] Record **coverage baseline** — see §13.1
+- **Exit:** ✅ `pytest` green in ~3 s with no Docker services, no network, no keys (175 passed, 3 known-bug xfails). `ruff check` + `ruff format --check` clean **on `tests/`**; the existing app code has 24 ruff findings (14 long lines, 8 late imports, 1 undefined name, 1 unused import) — left untouched, decision deferred to Phase 5 (see F-4).
+- **How to run** (Python 3.12): `cd backend && pip install -r requirements-dev.txt && pytest`. Without a local Python 3.12, run inside the backend image:
+  `docker run --rm -v "$PWD/backend":/app -w /app idea-vault-backend sh -c "pip install -q -r requirements-dev.txt && pytest"`
+- **Note:** the guardrail table in `tests/unit/test_guardrails.py` (18 code requests + 13 idea conversations) is rebuilt from the rules and examples in `intent_classifier.py` / `steps_v5.md`; the original 31 sentences mentioned in `steps_v5.md` are not in the repo.
 
 ### Phase 2 — Backend integration & security tests
 - [ ] testcontainers fixtures; `app_client`; `make_user`
@@ -453,19 +456,32 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 
 ---
 
+### 12.1 Bugs found by the tests (open)
+
+Each is pinned by a test so it cannot be forgotten: the three `xfail(strict=True)` tests will **fail the
+suite** the moment the bug is fixed, which is the signal to turn them into normal tests.
+
+| ID | Where | Bug | Impact | Pinned by |
+|---|---|---|---|---|
+| F-1 | `schemas/user.py` + `bcrypt>=5` | Passwords > 72 bytes make bcrypt raise `ValueError`; no schema caps password length | Signup / reset / change-password / login with a long password → **500** instead of a 422 | `test_schemas.py::test_overlong_password_is_rejected_at_the_api_boundary` |
+| F-2 | `core/config.py` `ALLOWED_ORIGINS` | Comment says comma-separated works "from env"; pydantic-settings JSON-decodes env lists first → `SettingsError` | App **fails to start** if someone sets the comma form on Render (JSON form works; production uses JSON today) | `test_config_and_db_url.py::test_allowed_origins_comma_string_from_environment` |
+| F-3 | `ai/query_decomposer._split_query` | `re.split` with a capturing group keeps the connective, so "and also" becomes its own sub-query | Extra classifier call per compound query; a junk sub-query merged into context | `test_ranking_and_splitting.py::test_split_on_explicit_connective_does_not_keep_the_connective` |
+| F-4 | `api/auth.py:641` (verify-email error handler) | Uses `logger`, which is never defined in that module (ruff F821) | Any unexpected error during email verification raises `NameError` inside the handler: **no Sentry event**, raw 500 | ruff (`F821`); integration test planned in Phase 2 |
+
 ## 13. Progress log
 
 *Updated at the end of every implementation step. Newest first.*
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-11 | 1 | Backend unit-test foundation | 175 passed, 3 xfail (known bugs F-1…F-3), ~3 s, coverage baseline 30 %. 4 real bugs found (§12.1); **none fixed yet — awaiting owner decision**. Files uncommitted. |
 | 2026-12-11 | 0 | History scan, ignore-rule fix, `.env.example` files | gitleaks (Docker image, redacted): 152 commits scanned, 5 false-positive findings, 0 real secrets. Files uncommitted. |
 | 2026-12-11 | — | Document created; plan reviewed against code and charter | No implementation yet |
 
 ### 13.1 Measured baselines *(filled in as they are known)*
 | Metric | Value | Date |
 |---|---|---|
-| Backend coverage baseline | — | — |
+| Backend coverage baseline (unit only, line+branch) | **30 %** total. Well-covered: `intent_classifier` 98 %, `schemas/idea` 98 %, `config` 96 %, `llm_client` 84 %, `schemas/agent` 86 %. 0 % by design until Phase 2: `api/*`, `main.py`, `rag_service`, `rate_limit`, DB layers | 2026-12-11 |
 | Frontend coverage baseline | — | — |
 | CI wall-clock (green PR) | — | — |
 | Rollback rehearsal time | — | — |

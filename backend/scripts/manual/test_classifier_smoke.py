@@ -1,6 +1,6 @@
 # to test, from backend/ run:
-#   python testFiles/test_classifier_smoke.py
-#   ../.venv/bin/python testFiles/test_classifier_smoke.py
+#   python scripts/manual/test_classifier_smoke.py
+#   ../.venv/bin/python scripts/manual/test_classifier_smoke.py
 
 """
 Offline regression smoke-test for the two classifier entry points.
@@ -18,7 +18,7 @@ It is fully self-contained: it monkeypatches `create_chat_completion` in the
 intent_classifier module, so no provider, keys, or running Ollama are required.
 
 Run (from backend/):
-    python testFiles/test_classifier_smoke.py
+    python scripts/manual/test_classifier_smoke.py
 Exit code is 0 on success, 1 on any failure (CI-friendly).
 """
 

@@ -1,5 +1,5 @@
 # run from backend directory
-# command: python -m testFiles.test_embedding
+# command: python -m scripts.manual.test_embedding
 
 from app.services.embedding_service import generate_idea_embedding
 result = generate_idea_embedding(

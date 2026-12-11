@@ -48,6 +48,7 @@ MANIFEST
 .coverage
 .coverage.*
 htmlcov/
+.hypothesis/
 .tox/
 .nox/
 nosetests.xml

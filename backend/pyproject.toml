@@ -1,0 +1,33 @@
+# Tool configuration only — the backend is not packaged/installed.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: needs real Postgres/Redis/Mongo containers (Docker). Deselect with -m 'not integration'.",
+]
+filterwarnings = [
+    # Third-party deprecation noise is not ours to fix; our own code's warnings still show.
+    "ignore::DeprecationWarning:jose.*",
+    "ignore::DeprecationWarning:passlib.*",
+]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = ["scripts/manual"]
+
+[tool.ruff.lint]
+# Start with the high-signal default set (pyflakes + pycodestyle errors).
+# Widen only when the codebase is clean against it — see Readme/pipeline.md.
+select = ["E", "F"]

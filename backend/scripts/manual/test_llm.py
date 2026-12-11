@@ -1,10 +1,10 @@
-# to test, from backend folder run `python testFiles/test_llm.py`
+# to test, from backend folder run `python scripts/manual/test_llm.py`
 
 """
 Manual smoke-test for the LLM abstraction layer.
 
 Usage (from backend/):
-    python testFiles/test_llm.py
+    python scripts/manual/test_llm.py
 
 Switch providers by changing LLM_PROVIDER in .env before running:
     LLM_PROVIDER=ollama       → requires Ollama running (ollama serve)
