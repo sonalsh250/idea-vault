@@ -13,7 +13,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-003 | Comma-separated `ALLOWED_ORIGINS` stops the app from starting | Medium | 🟢 Fixed |
 | BUG-004 | "and also" gets treated as its own question | Low | 🟢 Fixed |
 | BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🟢 Fixed |
-| BUG-006 | Resetting a password doesn't log out existing sessions | High | 🔴 Open |
+| BUG-006 | Resetting a password doesn't log out existing sessions | High | 🟢 Fixed |
 
 ---
 
@@ -261,7 +261,7 @@ emails in Redis). Run against the old code, 4 of them fail, which proves they ca
 ## BUG-006 — Resetting a password doesn't log out existing sessions
 
 - **Severity:** High (security)
-- **Status:** 🔴 Open — logged, not fixed
+- **Status:** 🟢 Fixed 2026-12-11
 - **Found:** 2026-12-11, Phase 2 (integration tests, real Postgres)
 - **Where:** `backend/app/api/auth.py`, `reset_password`
 
@@ -282,12 +282,24 @@ An integration test logs a user in, saves their session cookie, resets the passw
 real API, and then tries the old session: the backend still issued a new access token (`200`
 instead of `401`).
 
-**Fix**
-Not fixed yet. Suggested: in `reset_password`, delete all of that user's refresh tokens in the same
-database transaction (one statement, mirroring what change-password already does).
+**Fix** (2026-12-11)
+When a password is reset, the backend now also deletes **all** of that user's saved sessions
+(refresh tokens), in the same database save as the new password. So either both happen or neither
+does. This is the same thing "change password" on the profile page already did.
+
+**Tested end to end** (local backend; the reset link was placed in the local database so no real
+email was sent, then the real reset API was called)
+| Step | Before | After |
+|---|---|---|
+| Log in (the session an attacker might hold) | 200 | 200 |
+| That session refreshes before the reset | 200 | 200 |
+| Owner resets the password | 200 | 200 |
+| **Old session tries to refresh after the reset** | **200 (still works)** | **401 (logged out)** |
+| Owner logs in with the new password | 200 | 200 |
 
 **Guarding test:** `tests/integration/test_auth_flow.py::test_resetting_password_logs_out_existing_sessions`
-(marked "expected to fail" until fixed)
+— now a normal test. It also checks the owner can log in again and that **other users' sessions
+are not affected**. Run against the old code, it fails, which proves it catches this bug.
 
 ---
 

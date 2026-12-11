@@ -1,7 +1,6 @@
 """Account lifecycle through the real API: register, verify, login, refresh, logout,
 password reset/change, and brute-force limits (real Redis)."""
 
-import pytest
 from sqlalchemy import text
 
 from tests.integration.conftest import DEFAULT_PASSWORD, fresh_ip
@@ -142,20 +141,19 @@ async def test_changing_password_logs_out_other_sessions(alice, new_client):
     assert (await _refresh_with(new_client, old_cookie)).status_code == 401
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG-006 (open): reset-password does not revoke existing refresh tokens, so old sessions "
-    "keep working after a password reset (change-password does revoke them).",
-)
-async def test_resetting_password_logs_out_existing_sessions(alice, outbox, new_client):
-    # Someone who stole a session must lose it once the owner resets the password.
+async def test_resetting_password_logs_out_existing_sessions(alice, bob, outbox, new_client):
+    # Regression for BUG-006: a stolen session must stop working once the owner resets the password.
     stolen_cookie = alice.client.cookies.get("refresh_token")
+    bobs_cookie = bob.client.cookies.get("refresh_token")
     client = new_client()
     await client.post("/api/auth/forgot-password", json={"email": alice.email}, headers={"X-Forwarded-For": fresh_ip()})
     await client.post(
         "/api/auth/reset-password", json={"token": outbox.password_reset[alice.email], "new_password": "Brand-new1"}
     )
     assert (await _refresh_with(new_client, stolen_cookie)).status_code == 401
+    # The owner can sign in again with the new password, and other users keep their sessions.
+    assert (await _login(client, alice.email, "Brand-new1")).status_code == 200
+    assert (await _refresh_with(new_client, bobs_cookie)).status_code == 200
 
 
 # ── Brute-force limits (real Redis) ─────────────────────────────────────────
