@@ -36,6 +36,27 @@ def make_empty_response() -> SimpleNamespace:
     return SimpleNamespace(choices=[])
 
 
+class _FakeStream:
+    """Async iterator shaped like an OpenAI streaming response (choices[0].delta.content)."""
+
+    def __init__(self, tokens: tuple[str, ...]) -> None:
+        self._chunks = [SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=t))]) for t in tokens]
+
+    def __aiter__(self):
+        self._it = iter(self._chunks)
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self._it)
+        except StopIteration:
+            raise StopAsyncIteration from None
+
+
+def make_stream(*tokens: str) -> _FakeStream:
+    return _FakeStream(tokens)
+
+
 def make_tool_call(name: str, arguments: str, call_id: str = "call_1") -> SimpleNamespace:
     return SimpleNamespace(id=call_id, function=SimpleNamespace(name=name, arguments=arguments))
 

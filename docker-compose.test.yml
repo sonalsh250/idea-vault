@@ -1,0 +1,55 @@
+# Throwaway databases + a test runner for the backend integration tests.
+#
+#   docker compose -f docker-compose.test.yml run --rm tests
+#   docker compose -f docker-compose.test.yml down -v      # remove everything afterwards
+#
+# Nothing here touches the development stack or any hosted database: separate
+# project name, separate network, no published ports, no env files with real keys.
+name: idea-vault-test
+
+services:
+  test-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: idea_vault_test
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d idea_vault_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  test-redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  test-mongo:
+    image: mongo:7
+    tmpfs: [/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  tests:
+    build: ./backend
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+    environment:
+      TEST_DATABASE_URL: postgresql+asyncpg://test:test@test-postgres:5432/idea_vault_test
+      TEST_REDIS_URL: redis://test-redis:6379/0
+      TEST_MONGO_URI: mongodb://test-mongo:27017
+      PYTEST_ARGS: ${PYTEST_ARGS:-}
+    command: sh -c "pip install -q -r requirements-dev.txt && pytest -p no:cacheprovider $$PYTEST_ARGS"
+    depends_on:
+      test-postgres: { condition: service_healthy }
+      test-redis: { condition: service_healthy }
+      test-mongo: { condition: service_healthy }

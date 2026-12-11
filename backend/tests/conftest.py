@@ -75,11 +75,25 @@ class NetworkAccessBlocked(RuntimeError):
 
 
 def _is_local(host: object) -> bool:
+    """Loopback, private-network addresses, and single-label hostnames are allowed.
+
+    Private ranges and dot-less names (e.g. `test-postgres`) cover the throwaway
+    database containers on the Docker test network; every public host (all LLM,
+    embedding, email and image providers, Atlas, Neon, Upstash) stays blocked.
+    """
+    import ipaddress
+
     if host is None:
         return True
     if isinstance(host, bytes):
         host = host.decode(errors="ignore")
-    return str(host).lower() in _LOCAL_HOSTS or str(host).startswith("127.")
+    host = str(host).lower()
+    if host in _LOCAL_HOSTS or host.startswith("127."):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return "." not in host  # Docker service name, never a public domain
 
 
 if os.environ.get("ALLOW_NETWORK") != "1":

@@ -13,6 +13,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-003 | Comma-separated `ALLOWED_ORIGINS` stops the app from starting | Medium | 🟢 Fixed |
 | BUG-004 | "and also" gets treated as its own question | Low | 🟢 Fixed |
 | BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🟢 Fixed |
+| BUG-006 | Resetting a password doesn't log out existing sessions | High | 🔴 Open |
 
 ---
 
@@ -254,6 +255,39 @@ which means checking Render's proxy headers on the live site first. Planned befo
 **Guarding tests:** `test_login_rate_limit.py` (6 tests: spoofed IPs can't bypass, correct password
 resets, unknown emails throttled, email case doesn't matter, other accounts unaffected, no raw
 emails in Redis). Run against the old code, 4 of them fail, which proves they catch this bug.
+
+---
+
+## BUG-006 — Resetting a password doesn't log out existing sessions
+
+- **Severity:** High (security)
+- **Status:** 🔴 Open — logged, not fixed
+- **Found:** 2026-12-11, Phase 2 (integration tests, real Postgres)
+- **Where:** `backend/app/api/auth.py`, `reset_password`
+
+**What happens**
+When a user resets their password through the "forgot password" email link, every device that
+was already logged in **stays logged in** for up to 180 days (the refresh-token lifetime).
+
+**Why**
+`reset_password` saves the new password but never deletes the user's stored refresh tokens.
+(Changing the password from the profile page *does* delete them — that path is correct.)
+
+**Who is affected**
+Anyone who resets their password because they think their account was taken over: the attacker's
+session keeps working, which defeats the main reason people reset a password.
+
+**How it was found**
+An integration test logs a user in, saves their session cookie, resets the password through the
+real API, and then tries the old session: the backend still issued a new access token (`200`
+instead of `401`).
+
+**Fix**
+Not fixed yet. Suggested: in `reset_password`, delete all of that user's refresh tokens in the same
+database transaction (one statement, mirroring what change-password already does).
+
+**Guarding test:** `tests/integration/test_auth_flow.py::test_resetting_password_logs_out_existing_sessions`
+(marked "expected to fail" until fixed)
 
 ---
 
