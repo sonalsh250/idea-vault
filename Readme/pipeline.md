@@ -463,7 +463,8 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 >
 > **Status 2026-12-11:** F-1…F-4 are **fixed and verified end to end**; their strict-xfail tests became
 > normal regression tests. **BUG-005** (login rate limit bypassable via a spoofed `X-Forwarded-For`
-> header) was found during that verification and is **open**. The table below is kept as the record.
+> header) was found during that verification and is now **fixed** too (per-account limit). The table below is kept as the record.
+> Follow-up before Phase 6: verify Render's proxy headers on the live site so the per-IP layer can use the real client IP.
 
 Each is pinned by a test so it cannot be forgotten: the three `xfail(strict=True)` tests will **fail the
 suite** the moment the bug is fixed, which is the signal to turn them into normal tests.
@@ -481,6 +482,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-11 | 1 | Fixed BUG-005 (owner chose per-account limit) | Failed logins counted per email (SHA-256 key, unknown emails counted, reset on success); per-IP layer kept. Verified end to end through the real BFF with spoofed IPs (`401×5 → 429`, was `401×7`). 6 new tests (4 fail on old code). Suite **197 passed**. Residual: credential stuffing with spoofed IPs needs Render proxy-chain check (before Phase 6). Files uncommitted. |
 | 2026-12-11 | 1 | Fixed BUG-001…004 (owner-approved) | Each reproduced on the running local stack first, then fixed and re-verified end to end (before/after tables in `bugs.md`). Suite: **191 passed, 0 xfail**, coverage 44 % (now also imports `app.main`). New: BUG-005 logged, open. `requirements.txt`: `pydantic-settings>=2.7.0`. Files uncommitted. |
 | 2026-12-11 | 1 | Backend unit-test foundation | 175 passed, 3 xfail (known bugs F-1…F-3), ~3 s, coverage baseline 30 %. 4 real bugs found (§12.1); **none fixed yet — awaiting owner decision**. Files uncommitted. |
 | 2026-12-11 | 0 | History scan, ignore-rule fix, `.env.example` files | gitleaks (Docker image, redacted): 152 commits scanned, 5 false-positive findings, 0 real secrets. Files uncommitted. |

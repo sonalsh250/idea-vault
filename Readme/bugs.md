@@ -12,7 +12,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-002 | Error handler in email verification crashes itself | Medium | 🟢 Fixed |
 | BUG-003 | Comma-separated `ALLOWED_ORIGINS` stops the app from starting | Medium | 🟢 Fixed |
 | BUG-004 | "and also" gets treated as its own question | Low | 🟢 Fixed |
-| BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🔴 Open |
+| BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🟢 Fixed |
 
 ---
 
@@ -191,7 +191,7 @@ group, `(?:...)`). The split now keeps only the real questions.
 ## BUG-005 — Login brute-force limit can be bypassed with a fake IP header
 
 - **Severity:** High (security)
-- **Status:** 🔴 Open — logged, not fixed
+- **Status:** 🟢 Fixed 2026-12-11
 - **Found:** 2026-12-11, while testing the BUG-001 fix end to end
 - **Where:** `backend/app/api/auth.py`, `check_rate_limit` (around line 133)
 
@@ -214,12 +214,46 @@ End-to-end on the local backend: 7 wrong-password logins with no header were blo
 (`401 ×5, then 429`). 7 logins each with a different fake `X-Forwarded-For` were **never** blocked
 (`401 ×7`).
 
-**Fix**
-Not fixed yet. Suggested: only trust the IP that Render's proxy adds (the last entry in the
-header, or let uvicorn handle it with `--proxy-headers` and Render's address range), never the
-whole header; then add a test that sends fake headers and expects a 429.
+**Why the obvious fix wasn't used**
+Reading "the real IP" correctly needs to know exactly which proxies Render puts in front of the
+app, which hasn't been checked on the live site. Also, logins pass through the Next.js frontend
+first, so the backend mostly sees the *frontend server's* IP. A naive "use the last IP" change
+would have put **every user in one shared bucket**, letting five wrong guesses anywhere lock
+everyone out. So the owner chose a fix that doesn't depend on IPs at all.
 
-**Guarding test:** none yet; planned with the Phase 2 integration tests (needs Redis).
+**Fix** (2026-12-11)
+Added a second limit that counts **failed logins per account** (per email address) instead of per IP:
+- After 5 wrong passwords for the same email within 15 minutes, that account's password login is
+  paused for the rest of the window (HTTP 429 with a "try again in…" time). Changing IP or headers
+  doesn't help, because the counter belongs to the account.
+- A correct password resets the counter, so a real user's typos are forgiven.
+- Unknown emails are counted exactly the same way, so the limit can't be used to find out which
+  accounts exist.
+- Redis stores only a scrambled fingerprint (SHA-256) of the email, never the email itself.
+- The old per-IP limit is kept as an extra layer.
+
+**Accepted trade-off:** someone who knows a user's email can pause that user's *password* login
+for up to 15 minutes. (Google sign-in is unaffected.)
+
+**Tested end to end** (local stack, requests sent through the real Next.js login route, a new
+fake IP on every request)
+| Check | Before | After |
+|---|---|---|
+| 7 wrong logins, each with a different fake IP | `401 ×7` (never blocked) | `401 ×5, then 429` |
+| Right password while the account is paused | — | 429 (through the frontend and directly) |
+| 4 typos → right password → 4 more typos | — | `401 ×4`, `200`, `401 ×4` (forgiven) |
+| 6 wrong logins for an email that doesn't exist | — | `401 ×5, then 429` (same as real accounts) |
+| Per-IP limit, no header, different emails | blocks 6th | still blocks 6th |
+| What Redis holds | — | `ratelimit:login-account:<64-char hash>` only |
+
+**What this does not cover (known, accepted for now)**
+An attacker trying *one* password against *many different* accounts while faking IPs is still
+only slowed by the per-account limit, not stopped by IP. Closing that needs the real client IP,
+which means checking Render's proxy headers on the live site first. Planned before Phase 6.
+
+**Guarding tests:** `test_login_rate_limit.py` (6 tests: spoofed IPs can't bypass, correct password
+resets, unknown emails throttled, email case doesn't matter, other accounts unaffected, no raw
+emails in Redis). Run against the old code, 4 of them fail, which proves they catch this bug.
 
 ---
 

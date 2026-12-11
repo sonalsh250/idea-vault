@@ -229,13 +229,60 @@ async def register(
     return user
 
 
+# ---------------------------------------------------------------------------
+# Per-account login throttling (BUG-005)
+#
+# The per-IP limiter above reads X-Forwarded-For, which a caller can fake, so on
+# its own it can be bypassed by sending a different made-up IP per request. This
+# second layer counts FAILED logins per target account instead: changing IPs or
+# headers does not help an attacker guess one account's password.
+#
+# - Keyed by a SHA-256 of the normalised email, so raw emails never sit in Redis.
+# - Unknown emails are counted too, so the response never reveals whether an
+#   account exists.
+# - Cleared as soon as the correct password is given, so a legitimate user is
+#   not penalised for earlier typos.
+# Trade-off (accepted): someone who knows an email can block password login for
+# that account for one window (RATE_LIMIT_WINDOW_SECONDS).
+# ---------------------------------------------------------------------------
+_LOGIN_ACCOUNT_KEY_PREFIX = "ratelimit:login-account:"
+
+
+def _login_account_key(email: str) -> str:
+    digest = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+    return f"{_LOGIN_ACCOUNT_KEY_PREFIX}{digest}"
+
+
+async def _ensure_account_not_locked(redis: aioredis.Redis, key: str) -> None:
+    failures = await redis.get(key)
+    if failures is not None and int(failures) >= settings.RATE_LIMIT_MAX_ATTEMPTS:
+        ttl = max(await redis.ttl(key), 0)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many attempts. Try again in {ttl // 60}m {ttl % 60}s.",
+            headers={"Retry-After": str(ttl)},
+        )
+
+
+async def _record_failed_login(redis: aioredis.Redis, key: str) -> None:
+    failures = await redis.incr(key)
+    if failures == 1:
+        # Fixed window, same as the per-IP limiter: TTL starts on the first failure.
+        await redis.expire(key, settings.RATE_LIMIT_WINDOW_SECONDS)
+
+
 @router.post("/login", response_model=AccessToken)
 async def login(
     payload: UserLogin,
     response: Response,  # injected by FastAPI so we can set Set-Cookie
     db: AsyncSession = Depends(get_db),
+    redis: aioredis.Redis = Depends(get_redis),
     _: None = Depends(check_rate_limit),
 ):
+    # Per-account throttle first: a locked account is refused before any DB or bcrypt work.
+    account_key = _login_account_key(payload.email)
+    await _ensure_account_not_locked(redis, account_key)
+
     # Look up the user by email
     result = await db.execute(select(User).where(User.email == payload.email))
     user = result.scalar_one_or_none()
@@ -250,11 +297,16 @@ async def login(
 
     # Reject if user not found or they signed up via OAuth (no stored password hash)
     if not user or not user.hashed_password:
+        await _record_failed_login(redis, account_key)
         raise invalid_credentials
 
     # Reject if bcrypt verification fails
     if not verify_password(payload.password, user.hashed_password):
+        await _record_failed_login(redis, account_key)
         raise invalid_credentials
+
+    # Correct password: forget earlier failures for this account.
+    await redis.delete(account_key)
 
     # Reject disabled accounts separately — different HTTP status, not 401
     if not user.is_active:

@@ -69,6 +69,42 @@ def connection_error() -> APIConnectionError:
     return APIConnectionError(request=_REQUEST)
 
 
+# ── Redis ───────────────────────────────────────────────────────────────────
+class FakeRedis:
+    """Minimal in-memory stand-in for the redis.asyncio calls the app makes.
+
+    Values are returned as strings, like the real client with decode_responses=True.
+    TTLs are recorded but never expire on their own (tests control time explicitly).
+    """
+
+    def __init__(self) -> None:
+        self.store: dict[str, int] = {}
+        self.ttls: dict[str, int] = {}
+
+    async def incr(self, key: str) -> int:
+        self.store[key] = self.store.get(key, 0) + 1
+        return self.store[key]
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        self.ttls[key] = seconds
+        return key in self.store
+
+    async def get(self, key: str) -> str | None:
+        return str(self.store[key]) if key in self.store else None
+
+    async def ttl(self, key: str) -> int:
+        if key not in self.store:
+            return -2
+        return self.ttls.get(key, -1)
+
+    async def delete(self, *keys: str) -> int:
+        removed = 0
+        for key in keys:
+            removed += self.store.pop(key, None) is not None
+            self.ttls.pop(key, None)
+        return removed
+
+
 # ── The fake ────────────────────────────────────────────────────────────────
 class FakeLLM:
     """Scriptable replacement for `llm_client._client_for`.
