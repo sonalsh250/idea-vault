@@ -1,4 +1,4 @@
-# to test, run from backend/: python testFiles/test_rag.py
+# to test, run from backend/: python scripts/manual/test_rag.py
 
 """
 End-to-end smoke-test for the RAG pipeline.
@@ -7,7 +7,7 @@ Tests the full flow:
     user question -> vector search -> context build -> LLM stream -> printed output
 
 Usage (from backend/):
-    python testFiles/test_rag.py
+    python scripts/manual/test_rag.py
 
 Requirements:
     - Ollama running with qwen3:14b  (or LLM_PROVIDER=openrouter in .env)

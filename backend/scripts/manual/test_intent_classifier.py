@@ -1,24 +1,24 @@
 # to test, from backend/ run:
-#   python testFiles/test_intent_classifier.py
-#   python testFiles/test_intent_classifier.py --provider openrouter
-#   python testFiles/test_intent_classifier.py --provider ollama "how many ideas do I have?"
+#   python scripts/manual/test_intent_classifier.py
+#   python scripts/manual/test_intent_classifier.py --provider openrouter
+#   python scripts/manual/test_intent_classifier.py --provider ollama "how many ideas do I have?"
 
 """
 Manual smoke-test for the intent classifier.
 
 Usage (from backend/):
-    python testFiles/test_intent_classifier.py [--provider ollama|openrouter] [QUERY...]
+    python scripts/manual/test_intent_classifier.py [--provider ollama|openrouter] [QUERY...]
 
 Examples:
     # Interactive mode — prompts you for queries one at a time
-    python testFiles/test_intent_classifier.py
+    python scripts/manual/test_intent_classifier.py
 
     # Test a single query using the .env provider
-    python testFiles/test_intent_classifier.py "show me all my ideas"
+    python scripts/manual/test_intent_classifier.py "show me all my ideas"
 
     # Override provider without touching .env
-    python testFiles/test_intent_classifier.py --provider openrouter "ideas about machine learning"
-    python testFiles/test_intent_classifier.py --provider ollama "hey, how are you?"
+    python scripts/manual/test_intent_classifier.py --provider openrouter "ideas about machine learning"
+    python scripts/manual/test_intent_classifier.py --provider ollama "hey, how are you?"
 
 Switch providers by setting LLM_PROVIDER in .env:
     LLM_PROVIDER=ollama       → requires Ollama running locally (ollama serve)

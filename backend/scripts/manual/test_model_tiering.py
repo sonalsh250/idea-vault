@@ -2,8 +2,8 @@
 test_model_tiering.py — verify model selection per intent at runtime.
 
 Run from backend/:
-    python testFiles/test_model_tiering.py
-    python testFiles/test_model_tiering.py --provider openrouter
+    python scripts/manual/test_model_tiering.py
+    python scripts/manual/test_model_tiering.py --provider openrouter
 """
 
 import os, sys, argparse

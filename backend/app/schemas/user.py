@@ -6,6 +6,18 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.models.user import AuthProvider
 
+# bcrypt only uses the first 72 BYTES of a password, and bcrypt>=5 raises
+# ValueError on anything longer (older versions silently truncated). Capping
+# here turns that into a clear 422 instead of a 500. Bytes, not characters:
+# non-ASCII characters take more than one byte in UTF-8.
+PASSWORD_MAX_BYTES = 72
+
+
+def _enforce_password_max_bytes(v: str) -> str:
+    if len(v.encode("utf-8")) > PASSWORD_MAX_BYTES:
+        raise ValueError(f"Password must be at most {PASSWORD_MAX_BYTES} bytes (about {PASSWORD_MAX_BYTES} characters)")
+    return v
+
 
 class UserCreate(BaseModel):
     # EmailStr validates proper email format automatically
@@ -24,7 +36,7 @@ class UserCreate(BaseModel):
         # Must contain at least one digit
         if not re.search(r"[0-9]", v):
             raise ValueError("Password must contain at least one number")
-        return v
+        return _enforce_password_max_bytes(v)
 
 
 class UserLogin(BaseModel):
@@ -82,7 +94,7 @@ class ResetPasswordRequest(BaseModel):
             raise ValueError("Password must contain at least one uppercase letter")
         if not re.search(r"[0-9]", v):
             raise ValueError("Password must contain at least one number")
-        return v
+        return _enforce_password_max_bytes(v)
 
 
 class ProfileUpdate(BaseModel):
@@ -131,7 +143,7 @@ class ChangePasswordRequest(BaseModel):
             raise ValueError("Password must contain at least one uppercase letter")
         if not re.search(r"[0-9]", v):
             raise ValueError("Password must contain at least one number")
-        return v
+        return _enforce_password_max_bytes(v)
 
 
 class AccessToken(BaseModel):

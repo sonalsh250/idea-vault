@@ -17,7 +17,12 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode(), hashed.encode())
+    # bcrypt only ever uses the first 72 bytes. bcrypt<5 silently truncated
+    # longer input; bcrypt>=5 raises ValueError instead, which would turn a long
+    # password at login into a 500. Truncating here keeps login safe AND keeps
+    # working for anyone who registered a long password under bcrypt 4 (their
+    # stored hash was made from the same first 72 bytes).
+    return bcrypt.checkpw(plain.encode()[:72], hashed.encode())
 
 
 def create_access_token(subject: str) -> str:

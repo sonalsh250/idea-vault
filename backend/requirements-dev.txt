@@ -1,0 +1,9 @@
+# Test & lint tooling — NOT installed in the production Docker image.
+# Install locally with:  pip install -r requirements.txt -r requirements-dev.txt
+-r requirements.txt
+
+pytest>=8.0
+pytest-asyncio>=0.23        # async test functions (the app is async end-to-end)
+pytest-cov>=5.0             # coverage measurement
+hypothesis>=6.100           # property-based tests for regex guardrails / ranking
+ruff>=0.6                   # linter + formatter

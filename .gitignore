@@ -48,6 +48,7 @@ MANIFEST
 .coverage
 .coverage.*
 htmlcov/
+.hypothesis/
 .tox/
 .nox/
 nosetests.xml
@@ -86,7 +87,8 @@ celerybeat.pid
 # ===========================
 .env
 .env.*
-.env.example
+# Keep the documented, secret-free template trackable (must come after .env.*)
+!.env.example
 *.env
 
 # ===========================

@@ -1,8 +1,9 @@
 import json
+from typing import Annotated
 
 import cloudinary
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -51,8 +52,10 @@ class Settings(BaseSettings):
     RATE_LIMIT_MAX_ATTEMPTS: int = 5
     RATE_LIMIT_WINDOW_SECONDS: int = 900
 
-    # CORS — accepts JSON array OR plain comma-separated string from env
-    ALLOWED_ORIGINS: list[str] = ["http://localhost:3000"]
+    # CORS — accepts JSON array OR plain comma-separated string from env.
+    # NoDecode stops pydantic-settings from JSON-decoding the env value itself
+    # (which crashed startup on the comma form); the validator below parses both.
+    ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
