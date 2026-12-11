@@ -458,6 +458,13 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 
 ### 12.1 Bugs found by the tests (open)
 
+> The plain-language, owner-reviewed log is [`bugs.md`](./bugs.md) (IDs `BUG-00X`). Mapping:
+> F-1 = BUG-001, F-4 = BUG-002, F-2 = BUG-003, F-3 = BUG-004. New bugs are logged in `bugs.md` first.
+>
+> **Status 2026-12-11:** F-1…F-4 are **fixed and verified end to end**; their strict-xfail tests became
+> normal regression tests. **BUG-005** (login rate limit bypassable via a spoofed `X-Forwarded-For`
+> header) was found during that verification and is **open**. The table below is kept as the record.
+
 Each is pinned by a test so it cannot be forgotten: the three `xfail(strict=True)` tests will **fail the
 suite** the moment the bug is fixed, which is the signal to turn them into normal tests.
 
@@ -474,6 +481,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-11 | 1 | Fixed BUG-001…004 (owner-approved) | Each reproduced on the running local stack first, then fixed and re-verified end to end (before/after tables in `bugs.md`). Suite: **191 passed, 0 xfail**, coverage 44 % (now also imports `app.main`). New: BUG-005 logged, open. `requirements.txt`: `pydantic-settings>=2.7.0`. Files uncommitted. |
 | 2026-12-11 | 1 | Backend unit-test foundation | 175 passed, 3 xfail (known bugs F-1…F-3), ~3 s, coverage baseline 30 %. 4 real bugs found (§12.1); **none fixed yet — awaiting owner decision**. Files uncommitted. |
 | 2026-12-11 | 0 | History scan, ignore-rule fix, `.env.example` files | gitleaks (Docker image, redacted): 152 commits scanned, 5 false-positive findings, 0 real secrets. Files uncommitted. |
 | 2026-12-11 | — | Document created; plan reviewed against code and charter | No implementation yet |

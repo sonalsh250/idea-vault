@@ -49,16 +49,20 @@ def test_allowed_origins_json_from_environment(monkeypatch):
     assert Settings(_env_file=None).ALLOWED_ORIGINS == ["https://a.com", "https://b.com"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known bug (found in Phase 1, not yet fixed): pydantic-settings JSON-decodes list fields read "
-    "from the environment before the validator runs, so a comma-separated ALLOWED_ORIGINS crashes "
-    "startup with SettingsError. Only the JSON-array form works from env today.",
-)
 def test_allowed_origins_comma_string_from_environment(monkeypatch):
-    # config.py's comment promises a plain comma-separated string works "from env".
-    monkeypatch.setenv("ALLOWED_ORIGINS", "https://a.com,https://b.com")
+    # Regression for BUG-003: the comma form used to crash startup with SettingsError.
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://a.com, https://b.com")
     assert Settings(_env_file=None).ALLOWED_ORIGINS == ["https://a.com", "https://b.com"]
+
+
+def test_allowed_origins_from_a_dotenv_file(tmp_path, monkeypatch):
+    # Same field read from a .env file (how docker-compose / local dev load it).
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text('ALLOWED_ORIGINS=["https://a.com","https://b.com"]\n')
+    assert Settings(_env_file=env_file).ALLOWED_ORIGINS == ["https://a.com", "https://b.com"]
+    env_file.write_text("ALLOWED_ORIGINS=https://a.com,https://b.com\n")
+    assert Settings(_env_file=env_file).ALLOWED_ORIGINS == ["https://a.com", "https://b.com"]
 
 
 # ── Postgres URL normalisation ──────────────────────────────────────────────

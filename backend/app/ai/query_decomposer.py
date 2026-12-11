@@ -51,9 +51,11 @@ def _split_query(query: str) -> list[str]:
 
     result: list[str] = []
     for part in parts:
-        # Only split on explicit multi-word connectives — never on bare "and"
+        # Only split on explicit multi-word connectives — never on bare "and".
+        # The group MUST be non-capturing: re.split keeps captured separators in
+        # its result, which turned "and also" into its own sub-query.
         sub_parts = re.split(
-            r"\b(and also|but also|also show|also list|also find|also tell)\b",
+            r"\b(?:and also|but also|also show|also list|also find|also tell)\b",
             part,
             flags=re.IGNORECASE,
         )

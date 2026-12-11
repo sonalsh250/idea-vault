@@ -47,17 +47,34 @@ def test_tags_are_trimmed():
     assert IdeaCreate(**VALID, tags=["  health  "]).tags == ["health"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known bug (found in Phase 1, not yet fixed): bcrypt>=5 raises ValueError for passwords over "
-    "72 bytes, and no password schema caps the length, so signup/reset/change-password/login with a "
-    "long password return a 500 instead of a 422 validation error.",
-)
-def test_overlong_password_is_rejected_at_the_api_boundary():
+# ── Password length (regression for BUG-001) ────────────────────────────────
+def _password_models():
+    from app.schemas.user import ChangePasswordRequest, ResetPasswordRequest, UserCreate
+
+    return [
+        lambda pw: UserCreate(email="a@example.com", password=pw),
+        lambda pw: ResetPasswordRequest(token="t", new_password=pw),
+        lambda pw: ChangePasswordRequest(current_password="Old-pass1", new_password=pw),
+    ]
+
+
+@pytest.mark.parametrize("build", _password_models(), ids=["signup", "reset", "change"])
+def test_overlong_password_is_rejected_at_the_api_boundary(build):
+    with pytest.raises(ValidationError, match="at most 72 bytes"):
+        build("Aa1" + "x" * 100)
+
+
+@pytest.mark.parametrize("build", _password_models(), ids=["signup", "reset", "change"])
+def test_password_of_exactly_72_bytes_is_accepted(build):
+    build("Aa1" + "x" * 69)  # 72 bytes — must not raise
+
+
+def test_password_limit_counts_bytes_not_characters():
+    # "é" is 2 bytes in UTF-8: 3 + 35*2 = 73 bytes, although only 38 characters.
     from app.schemas.user import UserCreate
 
-    with pytest.raises(ValidationError):
-        UserCreate(email="a@example.com", password="Aa1" + "x" * 100)
+    with pytest.raises(ValidationError, match="at most 72 bytes"):
+        UserCreate(email="a@example.com", password="Aa1" + "é" * 35)
 
 
 def test_partial_update_is_allowed_but_still_validated():

@@ -32,6 +32,20 @@ def test_same_password_hashes_differently_each_time():
     assert security.hash_password("same") != security.hash_password("same")
 
 
+def test_long_password_at_login_never_raises():
+    # Regression for BUG-001: bcrypt>=5 raises on > 72 bytes; login must just say "no".
+    hashed = security.hash_password("Short-pass1")
+    assert security.verify_password("x" * 500, hashed) is False
+
+
+def test_user_who_registered_a_long_password_under_bcrypt4_can_still_log_in():
+    # bcrypt<5 silently used only the first 72 bytes when hashing. Their stored hash
+    # is therefore the hash of those 72 bytes, and the full password must still match.
+    long_password = "Aa1" + "y" * 100
+    legacy_hash = security.hash_password(long_password[:72])
+    assert security.verify_password(long_password, legacy_hash) is True
+
+
 # ── Access tokens ───────────────────────────────────────────────────────────
 def test_access_token_round_trip_returns_subject():
     token = security.create_access_token("user-123")

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 import secrets
 import uuid
 
@@ -36,6 +37,8 @@ from app.schemas.user import (
     UserRead,
 )
 from app.services.email_service import send_password_reset_email, send_verification_email
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

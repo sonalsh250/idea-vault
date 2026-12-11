@@ -71,13 +71,17 @@ def test_split_query(query, expected):
     assert _split_query(query) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known bug (found in Phase 1, not yet fixed): re.split with a capturing group keeps the "
-    "connective itself, so 'and also' becomes its own sub-query and is classified separately.",
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("list my ideas and also count them", ["list my ideas", "count them"]),
+        ("show fitness ideas but also show travel ideas", ["show fitness ideas", "show travel ideas"]),
+        ("List My Ideas AND ALSO count them", ["List My Ideas", "count them"]),  # case-insensitive
+    ],
 )
-def test_split_on_explicit_connective_does_not_keep_the_connective():
-    assert _split_query("list my ideas and also count them") == ["list my ideas", "count them"]
+def test_split_on_explicit_connective_drops_the_connective(query, expected):
+    # Regression for BUG-004: the connective words must never become a sub-query.
+    assert _split_query(query) == expected
 
 
 # ── Model tiering ───────────────────────────────────────────────────────────
