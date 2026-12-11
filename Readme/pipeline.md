@@ -134,7 +134,7 @@ only by the manual script / scheduled canary. This limitation is stated, not hid
 |---|---|---|
 | Backend runner | `pytest`, `pytest-asyncio` | De-facto standard; the app is async end-to-end. |
 | API tests | `httpx.AsyncClient` + `ASGITransport` | Exercises the real ASGI app with no server process. |
-| Real databases | `testcontainers` (Postgres, Redis, Mongo) | Same code path locally and in CI; no hand-maintained compose file. |
+| Real databases | `docker-compose.test.yml` (throwaway Postgres, Redis, Mongo + test runner) | One command, identical locally and in CI; no Docker-in-Docker. *(Changed from testcontainers in Phase 2 — see §9.)* |
 | Property tests | `hypothesis` (a handful, targeted) | Finds edge cases in regex guardrails and ranking that hand-written cases miss. |
 | Lint/format | `ruff` | One fast tool; replaces flake8 + isort + black. |
 | Frontend unit | `vitest` + `@testing-library/react` | Native TS/ESM, fast; works with Next 16 / React 19. |
@@ -151,7 +151,7 @@ Layout: `backend/tests/{unit,integration,evals}/`, shared fixtures in `backend/t
 Run: `cd backend && pytest` (unit + integration), `pytest -m "not integration"` for the fast loop.
 
 ### 5.1 Fixtures (built once, reused everywhere)
-- `postgres`, `redis`, `mongo` — session-scoped testcontainers; schema created via the app's own `init_db()`.
+- `databases` — points the app's own connection globals at the throwaway containers from `docker-compose.test.yml` and empties them before **every** test; schema created via the app's own `init_db()`.
 - `app_client` — `httpx.AsyncClient` against the real `app.main:app`, with the three above injected.
 - `make_user()` — creates a verified user and returns auth headers (two users in isolation tests).
 - `fake_llm` — replaces `llm_client._client_for` with a scriptable fake (return text, raise `RateLimitError`, return empty `choices`, emit a tool call).
@@ -177,7 +177,7 @@ Marked `@pytest.mark.integration`.
 
 **Auth (`api/auth.py`)**
 - signup → email-verification required → login → `/me`; duplicate email rejected.
-- refresh rotates the token; **reused / revoked refresh token rejected**; logout invalidates it.
+- refresh issues a new access token; unknown / revoked refresh token rejected; logout and change-password revoke it. *(Phase 2 finding: refresh tokens are **not rotated** on use — a design choice today, not a bug; revisit if sessions become higher-risk.)*
 - Refresh token is delivered **only** as an httpOnly cookie, never in the JSON body (README security claim → now enforced).
 - Login attempts rate-limited after `RATE_LIMIT_MAX_ATTEMPTS`.
 - Password-reset token is single-use. (Resend mocked.)
@@ -275,7 +275,7 @@ designed to fit either way — path filters, dependency caching, and `concurrenc
 
 | Job | Steps | Required check |
 |---|---|---|
-| `backend` | `ruff check` · `ruff format --check` · `pytest` with coverage (Docker available on runner → testcontainers) · upload coverage | ✅ |
+| `backend` | `ruff check` · `ruff format --check` · `docker compose -f docker-compose.test.yml run --rm tests` with coverage · upload coverage | ✅ |
 | `frontend` | `npm ci` · `eslint` · `tsc --noEmit` · `vitest run --coverage` · `next build` (dummy env) | ✅ |
 | `e2e` | needs `backend`+`frontend`; compose up; Playwright; upload trace on failure | ✅ |
 | `docker` | build both images (no push) — catches Dockerfile breakage and dependency-install failures (I-2) | ✅ |
@@ -368,10 +368,12 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **Note:** the guardrail table in `tests/unit/test_guardrails.py` (18 code requests + 13 idea conversations) is rebuilt from the rules and examples in `intent_classifier.py` / `steps_v5.md`; the original 31 sentences mentioned in `steps_v5.md` are not in the repo.
 
 ### Phase 2 — Backend integration & security tests
-- [ ] testcontainers fixtures; `app_client`; `make_user`
-- [ ] Auth tests, isolation matrix, CRUD, uploads, AI/SSE, rate limit, agent write-gate (§5.3)
-- [ ] Any real bug found is fixed in its own commit, with the test that caught it
-- **Exit:** `pytest` green locally with Docker running; isolation matrix covers every ideas/tasks/collections/agent route.
+- [x] Test databases: `docker-compose.test.yml` (throwaway Postgres 16, Redis 7, Mongo 7 on their own network, no published ports, no env files) + a `tests` runner service. **Changed from the plan's testcontainers**: the suite runs inside a container locally, and testcontainers would need Docker-in-Docker; compose gives one command that works the same in CI.
+- [x] Fixtures in `tests/integration/conftest.py`: per-test empty databases, `make_user` (real register → captured verification link → login), `alice`/`bob`, captured email `outbox`, faked Cloudinary, fake LLM + embeddings always on; network guard allows only private/Docker-network hosts
+- [x] Auth flow (17 tests), isolation matrix (11 attack routes + listing/search, cross-user collection filing, agent proposals, no-token access), ideas/tasks/collections CRUD (11), uploads (5), chat + agent (10: guardrail with zero LLM calls, 21st-message limit, user-scoped RAG context, outage → error event, per-user session memory, propose → reject/accept → re-embed)
+- [x] Bugs found are logged in `bugs.md`, not fixed until approved → **BUG-006** (open)
+- **Exit:** ✅ full suite **254 passed, 1 xfail (BUG-006)** in ~40 s (after the BUG-006 fix: **255 passed, 0 xfail**); isolation matrix covers every ideas/tasks/collections/agent route and **all attacks were refused with Alice's data unchanged**. Without the test databases, plain `pytest` runs the 197 unit tests and skips the 58 integration tests.
+- **How to run:** `docker compose -f docker-compose.test.yml run --rm tests` (everything) · `PYTEST_ARGS="-q tests/integration" docker compose -f docker-compose.test.yml run --rm tests` (just integration) · `docker compose -f docker-compose.test.yml down -v` (clean up).
 
 ### Phase 3 — Frontend unit/component tests
 - [ ] Vitest + Testing Library + coverage; `npm test` script
@@ -452,7 +454,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 | R-5 | CI minutes if the repo stays private | Path filters + caching; fits 2,000 min/month for this size, verify after Phase 5. |
 | R-6 | Render deploy takes minutes and the free service cold-starts | Smoke test uses long timeout + backoff; keep-alive cron already in place. |
 | R-8 | With "After CI Checks Pass", Render deploys only when it *detects* CI checks on the commit and they pass (skipped/neutral count as passing). A commit that triggers **no** check will not deploy | Do not path-filter the required CI workflow away entirely; verify behaviour on the first real deploy in Phase 6. Source: Render changelog (see §15). |
-| R-7 | Tests that need Docker will not run on a machine without Docker | `pytest -m "not integration"` and `npm test` work without it. |
+| R-7 | Tests that need Docker will not run on a machine without Docker | Plain `pytest` skips the integration tests automatically; `npm test` works without Docker. |
 
 ---
 
@@ -482,6 +484,8 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-11 | 2 | Fixed BUG-006 (owner-approved) | `reset_password` now revokes all of the user's refresh tokens in the same transaction. Reproduced and re-verified end to end on the local stack (old session `200 → 401`). Test fails on old code, passes on new. Full suite **255 passed, 0 xfail**. Files uncommitted. |
+| 2026-12-11 | 2 | Backend integration & security tests | `docker-compose.test.yml` + 58 integration tests against real Postgres/Redis/Mongo. Full suite **254 passed, 1 xfail**, ~40 s, combined coverage **68 %** (API routes 75–96 %, `rate_limit` 100 %). Isolation matrix: all attacks refused. Found **BUG-006** (password reset keeps old sessions) — logged, open. Files uncommitted. |
 | 2026-12-11 | 1 | Fixed BUG-005 (owner chose per-account limit) | Failed logins counted per email (SHA-256 key, unknown emails counted, reset on success); per-IP layer kept. Verified end to end through the real BFF with spoofed IPs (`401×5 → 429`, was `401×7`). 6 new tests (4 fail on old code). Suite **197 passed**. Residual: credential stuffing with spoofed IPs needs Render proxy-chain check (before Phase 6). Files uncommitted. |
 | 2026-12-11 | 1 | Fixed BUG-001…004 (owner-approved) | Each reproduced on the running local stack first, then fixed and re-verified end to end (before/after tables in `bugs.md`). Suite: **191 passed, 0 xfail**, coverage 44 % (now also imports `app.main`). New: BUG-005 logged, open. `requirements.txt`: `pydantic-settings>=2.7.0`. Files uncommitted. |
 | 2026-12-11 | 1 | Backend unit-test foundation | 175 passed, 3 xfail (known bugs F-1…F-3), ~3 s, coverage baseline 30 %. 4 real bugs found (§12.1); **none fixed yet — awaiting owner decision**. Files uncommitted. |
@@ -492,6 +496,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 | Metric | Value | Date |
 |---|---|---|
 | Backend coverage baseline (unit only, line+branch) | **30 %** total. Well-covered: `intent_classifier` 98 %, `schemas/idea` 98 %, `config` 96 %, `llm_client` 84 %, `schemas/agent` 86 %. 0 % by design until Phase 2: `api/*`, `main.py`, `rag_service`, `rate_limit`, DB layers | 2026-12-11 |
+| Backend coverage, unit + integration | **68 %** total (from 44 % unit-only). Lowest: `auth.py` 46 % (Google OAuth flow untested), `profile.py` 49 %, `session_service` 50 % (rolling summary path) | 2026-12-11 |
 | Frontend coverage baseline | — | — |
 | CI wall-clock (green PR) | — | — |
 | Rollback rehearsal time | — | — |

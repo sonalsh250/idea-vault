@@ -8,7 +8,7 @@ import uuid
 import pkce
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
@@ -785,6 +785,10 @@ async def reset_password(
     user.hashed_password = hash_password(payload.new_password)
     user.reset_token_hash = None
     user.reset_token_expires = None
+    # Revoke ALL existing sessions in the same transaction (BUG-006): a reset is
+    # often done because the account may be compromised, so any refresh token
+    # issued before it must stop working. Mirrors change-password.
+    await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user.id))
     await db.commit()
 
     return {"message": "Password reset successfully. You can now log in."}
