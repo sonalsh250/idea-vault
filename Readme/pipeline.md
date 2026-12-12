@@ -393,10 +393,16 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **How to run:** `docker compose -f docker-compose.e2e.yml up -d --build --wait` → `cd frontend && npm run test:e2e` → `docker compose -f docker-compose.e2e.yml down -v`.
 
 ### Phase 5 — CI
-- [ ] `ci.yml`, `codeql.yml`, `dependabot.yml`
-- [ ] Branch protection + required checks on `main`
-- [ ] Coverage-must-not-drop gate; README CI + coverage badges
-- **Exit:** a deliberately broken PR is blocked; a good PR merges green. (Prove the gate by trying to break it.)
+- [x] `ci.yml`: five parallel jobs: **Backend** (ruff + unit + integration tests on throwaway Postgres/Redis/Mongo, coverage), **Frontend** (lint, `tsc`, Vitest with coverage), **End-to-end** (Playwright on `docker-compose.e2e.yml`), **Secret scan** (gitleaks, full history), **Dependency audit** (pip-audit + npm audit, *report only* until BUG-008 is fixed). Runs on every push, on PRs into `main`, and by hand.
+- [x] `codeql.yml` (Python + JavaScript/TypeScript) and `dependabot.yml` (pip, npm, GitHub Actions; weekly, grouped)
+- [x] Branch protection on `main` (ruleset `protect-main`): PR required (0 approvals, solo project), deletions and force pushes blocked, required checks **Backend, Frontend, End-to-end, Secret scan**. Verified through the GitHub API.
+- [x] Coverage-must-not-drop gate: backend `--cov-fail-under=67`, frontend Vitest thresholds (statements 36 / branches 31 / functions 26 / lines 37). README CI + CodeQL badges.
+- [x] Coverage badge **skipped**: it needs a third-party service. The gate already fails CI on a drop, and the number is printed in every CI log (justification rule, §1).
+- **Exit:** ✅ First full run green on 2026-12-12 in **4 min 8 s** wall-clock. Gate proven: a throwaway branch with one deliberately wrong assertion turned **Backend red** while the other required jobs stayed green; the branch was then deleted.
+- **Notes:**
+  - The first CI run failed in Frontend: jsdom 31 needs Node 22+, and CI uses Node 20 (the Dockerfile's version), so 4 test files never started. Fixed by pinning jsdom `^29.1.1`, verified in a `node:20-alpine` container.
+  - App-code lint: CI runs `ruff check app --select F` (real errors only); the 24 style findings from Phase 1 stay out of scope. Two React lint rules (`set-state-in-effect`, `static-components`) are set to *warn* for 11 existing findings. Tracked follow-up: fix them and switch the rules back to *error*.
+  - The dependency audit found real advisories, logged as **BUG-008** (open). The job is visible but does not block merges until that is fixed.
 
 ### Phase 6 — CD, smoke, rollback
 - [ ] Choose trigger (D-2); wire deploy after green CI
@@ -459,7 +465,8 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 | R-2 | OpenRouter tier models live in code (`_MODEL_TIER_MAP`), so a retirement needs a deploy, not just an env change | Canary detects early; consider making them env-overridable as a small separate change. |
 | R-3 | No migration tool; schema is created via `create_all`. A rollback cannot undo a schema change | Add Alembic at the first destructive schema change. Until then, schema changes must be additive. |
 | R-4 | Free-tier LLM flakiness makes live evals non-deterministic | Live evals are non-blocking; deterministic layer gates PRs. |
-| R-5 | CI minutes if the repo stays private | Path filters + caching; fits 2,000 min/month for this size, verify after Phase 5. |
+| R-5 | CI minutes if the repo stays private | Resolved: the repo is public, so GitHub Actions minutes are free. (For reference, a full run uses ~9.2 job-minutes.) |
+| R-9 | Node 20 (used by the frontend Dockerfile and CI) is past end-of-life | Tracked follow-up: move both to Node 22 LTS together, then jsdom can be upgraded again. |
 | R-6 | Render deploy takes minutes and the free service cold-starts | Smoke test uses long timeout + backoff; keep-alive cron already in place. |
 | R-8 | With "After CI Checks Pass", Render deploys only when it *detects* CI checks on the commit and they pass (skipped/neutral count as passing). A commit that triggers **no** check will not deploy | Do not path-filter the required CI workflow away entirely; verify behaviour on the first real deploy in Phase 6. Source: Render changelog (see §15). |
 | R-7 | Tests that need Docker will not run on a machine without Docker | Plain `pytest` skips the integration tests automatically; `npm test` works without Docker. |
@@ -492,6 +499,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-12 | 5 | CI, CodeQL, Dependabot, branch protection | All required jobs green in 4 min 8 s. Gate proven with a throwaway broken-test branch (Backend red, then branch deleted). `main` protected by ruleset `protect-main`, verified through the GitHub API. jsdom pinned to 29 for Node 20. **BUG-008** (dependency advisories) logged, open; audit job report-only. |
 | 2026-12-12 | 4 | End-to-end journeys (Playwright) | `docker-compose.e2e.yml` + 4 journeys + 2 read-only smoke checks, all passing (~7 s), stable 12/12 over 3 runs; console-error guard proven. No new bugs. Files uncommitted. |
 | 2026-12-12 | 3 | Fixed BUG-007 in code (owner-approved) | Shared guard `lib/same-site.ts` (JSON-only + same-origin) on login, session and oauth-token routes. Frontend suite **87 passed, 0 expected-fail**; the 4 cross-site tests fail on the old code. `tsc` + `eslint` clean. Verified end to end on the running app: cross-site requests `200 + cookie → 415, no cookie`; JSON from another site `403`; own login still `200`. Files uncommitted. |
 | 2026-12-12 | 3 | Frontend unit/component tests | Vitest 4 + Testing Library; 73 tests (71 pass, 2 expected-fail pin **BUG-007**: cookie-setting BFF routes accept cross-site form posts). Coverage 35 % overall, critical auth paths 97–100 %. `tsc` + `eslint` clean. Files uncommitted. |
@@ -509,7 +517,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 | Backend coverage baseline (unit only, line+branch) | **30 %** total. Well-covered: `intent_classifier` 98 %, `schemas/idea` 98 %, `config` 96 %, `llm_client` 84 %, `schemas/agent` 86 %. 0 % by design until Phase 2: `api/*`, `main.py`, `rag_service`, `rate_limit`, DB layers | 2026-12-11 |
 | Backend coverage, unit + integration | **68 %** total (from 44 % unit-only). Lowest: `auth.py` 46 % (Google OAuth flow untested), `profile.py` 49 %, `session_service` 50 % (rolling summary path) | 2026-12-11 |
 | Frontend coverage baseline | **35 %** overall (statements). Critical paths: `middleware.ts` 100 %, `lib/server-api.ts` 100 %, `lib/api.ts` 97 %, auth BFF routes 95–100 %, `DiffView` 100 %. Untested so far: the thin ideas/tasks/profile proxy routes and most page components | 2026-12-12 |
-| CI wall-clock (green PR) | — | — |
+| CI wall-clock (green run) | **4 min 8 s** (jobs in parallel: End-to-end 245 s, Backend 155 s, Frontend 114 s, Dependency audit 29 s, Secret scan 8 s) | 2026-12-12 |
 | Rollback rehearsal time | — | — |
 | Live intent-eval accuracy (v1) | — | — |
 
