@@ -393,7 +393,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **How to run:** `docker compose -f docker-compose.e2e.yml up -d --build --wait` → `cd frontend && npm run test:e2e` → `docker compose -f docker-compose.e2e.yml down -v`.
 
 ### Phase 5 — CI
-- [x] `ci.yml`: five parallel jobs: **Backend** (ruff + unit + integration tests on throwaway Postgres/Redis/Mongo, coverage), **Frontend** (lint, `tsc`, Vitest with coverage), **End-to-end** (Playwright on `docker-compose.e2e.yml`), **Secret scan** (gitleaks, full history), **Dependency audit** (pip-audit + npm audit, *report only* until BUG-008 is fixed). Runs on every push, on PRs into `main`, and by hand.
+- [x] `ci.yml`: five parallel jobs: **Backend** (ruff + unit + integration tests on throwaway Postgres/Redis/Mongo, coverage), **Frontend** (lint, `tsc`, Vitest with coverage), **End-to-end** (Playwright on `docker-compose.e2e.yml`), **Secret scan** (gitleaks, full history), **Dependency audit** (pip-audit + npm audit, *report only* until BUG-008 is fixed). Runs on PRs into `main`, on pushes to `main` (needed for Render's "deploy after CI passes"), and by hand. Branch pushes without a PR do not run CI. Earlier every job ran twice on a PR (once for the push, once for the PR), so that trigger was removed.
 - [x] `codeql.yml` (Python + JavaScript/TypeScript) and `dependabot.yml` (pip, npm, GitHub Actions; weekly, grouped)
 - [x] Branch protection on `main` (ruleset `protect-main`): PR required (0 approvals, solo project), deletions and force pushes blocked, required checks **Backend, Frontend, End-to-end, Secret scan**. Verified through the GitHub API.
 - [x] Coverage-must-not-drop gate: backend `--cov-fail-under=67`, frontend Vitest thresholds (statements 36 / branches 31 / functions 26 / lines 37). README CI + CodeQL badges.
@@ -402,7 +402,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **Notes:**
   - The first CI run failed in Frontend: jsdom 31 needs Node 22+, and CI uses Node 20 (the Dockerfile's version), so 4 test files never started. Fixed by pinning jsdom `^29.1.1`, verified in a `node:20-alpine` container.
   - App-code lint: CI runs `ruff check app --select F` (real errors only); the 24 style findings from Phase 1 stay out of scope. Two React lint rules (`set-state-in-effect`, `static-components`) are set to *warn* for 11 existing findings. Tracked follow-up: fix them and switch the rules back to *error*.
-  - The dependency audit found real advisories, logged as **BUG-008** (open). The job is visible but does not block merges until that is fixed.
+  - The dependency audit found real advisories, logged as **BUG-008** (open). Until it is fixed, the job does not fail: findings show as warnings plus a table in the run summary, so a PR is not shown as failing. Once BUG-008 is fixed, remove the warn-only handling so the audit becomes a real gate.
 
 ### Phase 6 — CD, smoke, rollback
 - [ ] Choose trigger (D-2); wire deploy after green CI
