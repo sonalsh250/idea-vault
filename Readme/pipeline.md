@@ -394,7 +394,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 
 ### Phase 5 — CI
 - [x] `ci.yml`: five parallel jobs: **Backend** (ruff + unit + integration tests on throwaway Postgres/Redis/Mongo, coverage), **Frontend** (lint, `tsc`, Vitest with coverage), **End-to-end** (Playwright on `docker-compose.e2e.yml`), **Secret scan** (gitleaks, full history), **Dependency audit** (pip-audit + npm audit; blocking since BUG-008 was fixed). Runs on PRs into `main`, on pushes to `main` (needed for Render's "deploy after CI passes"), and by hand. Branch pushes without a PR do not run CI. Earlier every job ran twice on a PR (once for the push, once for the PR), so that trigger was removed.
-- [x] `codeql.yml` (Python + JavaScript/TypeScript) and `dependabot.yml` (pip, npm, GitHub Actions; weekly, grouped)
+- [x] `codeql.yml` (Python + JavaScript/TypeScript) and `dependabot.yml` (pip, npm, GitHub Actions; weekly). The first run opened 10 PRs, because only minor/patch updates were grouped and each major update got its own PR. Now majors are grouped too, so there are at most two PRs per ecosystem a week, and the majors that need Node 22 (vitest, @vitest/*, jsdom, @types/node) are ignored until R-9 is done.
 - [x] Branch protection on `main` (ruleset `protect-main`): PR required (0 approvals, solo project), deletions and force pushes blocked, required checks **Backend, Frontend, End-to-end, Secret scan**. Verified through the GitHub API.
 - [x] Coverage-must-not-drop gate: backend `--cov-fail-under=67`, frontend Vitest thresholds (statements 36 / branches 31 / functions 26 / lines 37). README CI + CodeQL badges.
 - [x] Coverage badge **skipped**: it needs a third-party service. The gate already fails CI on a drop, and the number is printed in every CI log (justification rule, §1).
@@ -468,7 +468,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 | R-3 | No migration tool; schema is created via `create_all`. A rollback cannot undo a schema change | Add Alembic at the first destructive schema change. Until then, schema changes must be additive. |
 | R-4 | Free-tier LLM flakiness makes live evals non-deterministic | Live evals are non-blocking; deterministic layer gates PRs. |
 | R-5 | CI minutes if the repo stays private | Resolved: the repo is public, so GitHub Actions minutes are free. (For reference, a full run uses ~9.2 job-minutes.) |
-| R-9 | Node 20 (used by the frontend Dockerfile and CI) is past end-of-life | Tracked follow-up: move both to Node 22 LTS together, then jsdom can be upgraded again. |
+| R-9 | Node 20 (used by the frontend Dockerfile and CI) is past end-of-life | Tracked follow-up: move both to Node 22 LTS together, then jsdom can be upgraded again and the Node-22-only ignores in `dependabot.yml` removed. |
 | R-6 | Render deploy takes minutes and the free service cold-starts | Smoke test uses long timeout + backoff; keep-alive cron already in place. |
 | R-8 | With "After CI Checks Pass", Render deploys only when it *detects* CI checks on the commit and they pass (skipped/neutral count as passing). A commit that triggers **no** check will not deploy | Do not path-filter the required CI workflow away entirely; verify behaviour on the first real deploy in Phase 6. Source: Render changelog (see §15). |
 | R-7 | Tests that need Docker will not run on a machine without Docker | Plain `pytest` skips the integration tests automatically; `npm test` works without Docker. |
