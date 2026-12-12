@@ -4,8 +4,6 @@ from typing import Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.models.user import AuthProvider
-
 # bcrypt only uses the first 72 BYTES of a password, and bcrypt>=5 raises
 # ValueError on anything longer (older versions silently truncated). Capping
 # here turns that into a clear 422 instead of a 500. Bytes, not characters:
