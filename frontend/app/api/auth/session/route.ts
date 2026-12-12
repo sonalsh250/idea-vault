@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { rejectCrossSite } from "@/lib/same-site";
+
 const ACCESS_MAX_AGE  = 15 * 60;           // 15 minutes  (matches backend)
 const REFRESH_MAX_AGE = 180 * 24 * 60 * 60; // 180 days   (matches backend)
 
@@ -21,6 +23,9 @@ const COOKIE_BASE = {
  * frontend domain by /api/auth/login or /api/auth/oauth-token.
  */
 export async function POST(req: NextRequest) {
+  const refused = rejectCrossSite(req); // BUG-007: block cross-site form posts
+  if (refused) return refused;
+
   const body = await req.json() as { access_token?: string };
   const { access_token } = body;
 

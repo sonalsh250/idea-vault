@@ -14,6 +14,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-004 | "and also" gets treated as its own question | Low | 🟢 Fixed |
 | BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🟢 Fixed |
 | BUG-006 | Resetting a password doesn't log out existing sessions | High | 🟢 Fixed |
+| BUG-007 | Another website can secretly sign a visitor into a different account | Medium | 🟢 Fixed |
 
 ---
 
@@ -300,6 +301,80 @@ email was sent, then the real reset API was called)
 **Guarding test:** `tests/integration/test_auth_flow.py::test_resetting_password_logs_out_existing_sessions`
 — now a normal test. It also checks the owner can log in again and that **other users' sessions
 are not affected**. Run against the old code, it fails, which proves it catches this bug.
+
+---
+
+## BUG-007 — Another website can secretly sign a visitor into a different account
+
+- **Severity:** Medium (security, "login CSRF")
+- **Status:** 🟢 Fixed 2026-12-12
+- **Found:** 2026-12-12, Phase 3 (frontend route tests)
+- **Where:** `frontend/app/api/auth/session/route.ts`, `frontend/app/api/auth/login/route.ts` and (found while fixing) `frontend/app/api/auth/oauth-token/route.ts`
+
+**What happens**
+These two frontend routes set the login cookies. They accept a request from **any website**,
+including a plain HTML form whose body is sent as `text/plain` (browsers send that without asking
+the server first). So a malicious page could make a visitor's browser:
+- call `/api/auth/session` with the attacker's own token, or
+- call `/api/auth/login` with the attacker's own email and password,
+
+and the visitor would end up **logged into the attacker's account** without noticing. Anything
+they then save (ideas, notes) goes into the attacker's account, where the attacker can read it.
+
+**Why**
+The routes never check where the request came from (the `Origin` header) or that the body is
+really JSON. Next.js only adds that origin check automatically for Server Actions, not for route
+handlers like these (stated in the Next.js 16 data-security docs).
+
+**Who is affected**
+Any visitor who opens a malicious page while using the site. It does **not** let an attacker
+into the victim's own account; it pulls the victim into the attacker's.
+
+**How it was found**
+Route tests sent a cross-site request (`Origin: https://evil.example`, `Content-Type: text/plain`).
+Both routes answered **200** and set the login cookie, for `/api/auth/session` with the
+attacker-supplied token value. *Proven at the route level; the full attack in a real browser has
+not been demonstrated.*
+
+**Fix** (2026-12-12)
+Added one small shared check, `frontend/lib/same-site.ts`, and put it at the top of every route that
+sets login cookies: login, session, and the Google sign-in finish step (`oauth-token`, which had the
+same weakness). The check does two things:
+1. **The request must be JSON.** A hidden form on another website can only send plain text or
+   form data, so it is refused (`415`) before anything else happens.
+2. **If the browser says which site sent the request, it must be this site.** A request from any
+   other site is refused (`403`). Behind a hosting proxy it compares against the public address.
+
+The app's own login form and Google sign-in already send JSON from the same site, so they keep
+working. Nothing in the app actually uses `POST /api/auth/session` (only logout uses `DELETE`); it is
+guarded now and could be removed later.
+
+**Tested so far** (route level, plus the old-code check)
+| Check | Before | After |
+|---|---|---|
+| Hidden cross-site form → `/api/auth/session` with an attacker token | 200, cookie set | 415, no cookie |
+| Hidden cross-site form → `/api/auth/login` with attacker credentials | 200, cookies set | 415, backend never called |
+| Hidden cross-site form → `/api/auth/oauth-token` | (accepted) | 415, backend never called |
+| JSON request from another website | accepted | 403 |
+| The app's own JSON login from the same site | 200 | 200 (still works) |
+| Behind a proxy, request from the site's public address | — | allowed; any other site 403 |
+
+Run against the old code, the 4 cross-site tests fail, which proves they catch this bug.
+
+**Tested end to end** (local stack: the frontend image built before the fix, then rebuilt with it;
+an "attacker" account in the local database; requests shaped exactly like a hidden form on another site)
+| Request | Before | After |
+|---|---|---|
+| Cross-site form → `/api/auth/session` with an attacker token | **200, cookie = attacker's token** | **415, no cookie** |
+| Cross-site form → `/api/auth/login` with attacker credentials | **200, attacker's session cookies set** | **415, no cookie** |
+| Cross-site form → `/api/auth/oauth-token` | accepted, backend asked (400 only because the code was fake) | **415, backend never asked** |
+| JSON login sent from another website | — | **403, no cookie** |
+| The app's own login (same site, JSON) | 200 + cookies | 200 + cookies (still works) |
+| Non-browser client (no Origin, JSON) | 200 + cookies | 200 + cookies (still works) |
+| Login page loads | 200 | 200 |
+
+**Guarding tests:** `frontend/tests/api/auth-routes.test.ts` (5 cross-site tests) and
+`frontend/tests/lib/same-site.test.ts` (11 tests for the guard itself).
 
 ---
 

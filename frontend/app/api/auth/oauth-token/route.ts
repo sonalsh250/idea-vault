@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { rejectCrossSite } from "@/lib/same-site";
+
 const ACCESS_MAX_AGE  = 15 * 60;                   // 15 min
 const REFRESH_MAX_AGE = 180 * 24 * 60 * 60;        // 180 days
 const isSecure        = process.env.NODE_ENV === "production";
@@ -28,6 +30,9 @@ const COOKIE_BASE = {
  * The one-time code is consumed and deleted in Redis by FastAPI (replay-safe).
  */
 export async function POST(req: NextRequest) {
+  const refused = rejectCrossSite(req); // BUG-007: block cross-site form posts
+  if (refused) return refused;
+
   const { code } = (await req.json()) as { code?: string };
 
   if (!code) {
