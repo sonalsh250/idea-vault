@@ -13,6 +13,7 @@ vi.mock("next/headers", () => ({ cookies: async () => store.current }));
 
 import { POST as login } from "@/app/api/auth/login/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
+import { POST as oauthToken } from "@/app/api/auth/oauth-token/route";
 import { POST as refresh } from "@/app/api/auth/refresh/route";
 import { DELETE as clearSession, POST as setSession } from "@/app/api/auth/session/route";
 
@@ -163,17 +164,48 @@ function crossSiteFormPost(path: string, body: unknown) {
   });
 }
 
-describe("cross-site requests to cookie-setting routes", () => {
-  it.fails("BUG-007 (open): /api/auth/session refuses a cross-site form post", async () => {
+describe("cross-site requests to cookie-setting routes (regression for BUG-007)", () => {
+  it("/api/auth/session refuses a cross-site form post and sets no cookie", async () => {
     const res = await setSession(crossSiteFormPost("/api/auth/session", { access_token: "attacker-token" }));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(415);
     expect(setCookies(res)).toEqual([]);
   });
 
-  it.fails("BUG-007 (open): /api/auth/login refuses a cross-site form post", async () => {
-    mockFetch(backendLoginOk());
+  it("/api/auth/login refuses a cross-site form post without contacting the backend", async () => {
+    const fetchMock = mockFetch(backendLoginOk());
     const res = await login(crossSiteFormPost("/api/auth/login", { email: "attacker@example.com", password: "x" }));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(415);
     expect(setCookies(res)).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("/api/auth/oauth-token refuses a cross-site form post without contacting the backend", async () => {
+    const fetchMock = mockFetch(backendLoginOk());
+    const res = await oauthToken(crossSiteFormPost("/api/auth/oauth-token", { code: "attacker-code" }));
+    expect(res.status).toBe(415);
+    expect(setCookies(res)).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a JSON request sent from another website", async () => {
+    const fetchMock = mockFetch(backendLoginOk());
+    const res = await login(
+      jsonRequest("/api/auth/login", { email: "attacker@example.com", password: "x" }, { origin: "https://evil.example" }),
+    );
+    expect(res.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("still accepts the app's own JSON request from the same origin", async () => {
+    mockFetch(backendLoginOk());
+    const res = await login(
+      jsonRequest(
+        "/api/auth/login",
+        { email: "a@example.com", password: "Pw-12345" },
+        { origin: "http://localhost:3000", host: "localhost:3000" },
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(setCookies(res)).toHaveLength(2);
   });
 });
