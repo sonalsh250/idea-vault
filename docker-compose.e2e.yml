@@ -1,0 +1,90 @@
+# The whole app (frontend + backend) on throwaway databases, for end-to-end tests.
+#
+#   docker compose -f docker-compose.e2e.yml up -d --build --wait
+#   cd frontend && npm run test:e2e
+#   docker compose -f docker-compose.e2e.yml down -v
+#
+# Ports 3100 (frontend) and 8100 (backend) never clash with the dev stack.
+# No env files and no real keys. The backend's outgoing internet traffic is sent
+# to a dead proxy, so email, AI, embedding and image providers are never called:
+# registration still succeeds and the verification link is read from the backend log.
+name: idea-vault-e2e
+
+x-test-secret: &test-secret "e2e-secret-key-not-for-production-0123456789abcdef"
+
+services:
+  e2e-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: idea_vault_e2e
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d idea_vault_e2e"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  e2e-redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  e2e-mongo:
+    image: mongo:7
+    tmpfs: [/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    build: ./backend
+    ports: ["8100:8000"]
+    environment:
+      SECRET_KEY: *test-secret
+      DATABASE_URL: postgresql+asyncpg://test:test@e2e-postgres:5432/idea_vault_e2e
+      REDIS_URL: redis://e2e-redis:6379/0
+      MONGO_URI: mongodb://e2e-mongo:27017
+      MONGO_DB_NAME: idea_vault_e2e
+      ALLOWED_ORIGINS: '["http://localhost:3100"]'
+      FRONTEND_URL: http://localhost:3100
+      SENTRY_DSN: ""
+      LANGFUSE_PUBLIC_KEY: ""
+      LANGFUSE_SECRET_KEY: ""
+      # Dead proxy: every outgoing HTTP(S) call fails immediately and locally.
+      HTTP_PROXY: http://127.0.0.1:9
+      HTTPS_PROXY: http://127.0.0.1:9
+      NO_PROXY: localhost,127.0.0.1,e2e-postgres,e2e-redis,e2e-mongo
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      e2e-postgres: { condition: service_healthy }
+      e2e-redis: { condition: service_healthy }
+      e2e-mongo: { condition: service_healthy }
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked in at build time; the browser calls the backend on this address.
+        NEXT_PUBLIC_API_URL: http://localhost:8100/api
+    ports: ["3100:3000"]
+    environment:
+      INTERNAL_API_URL: http://backend:8000/api
+      JWT_SECRET: *test-secret
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      backend: { condition: service_healthy }

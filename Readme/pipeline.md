@@ -241,7 +241,7 @@ Tests live in `frontend/tests/` (mirroring `app/`, `lib/`, `components/`), not i
 | `LoginForm`, `SignupForm` | zod validation messages; submit disabled while pending | Charter: explicit loading/error states |
 
 ### 6.2 E2E (Playwright) — four journeys only
-Run against the real stack started with the existing `docker-compose.yml` (backend + frontend + Postgres + Redis) plus a Mongo container. **No LLM involved**, so no keys and no flake.
+Run against the whole app built from its Dockerfiles on throwaway databases (`docker-compose.e2e.yml`, ports 3100/8100 so it never clashes with the dev stack). The backend's outgoing internet traffic goes to a dead proxy, so **no email, AI, embedding or image provider is ever called** and no keys are needed; the verification link is read from the backend log, like an inbox.
 
 1. **Signup/login → logout**, and unauthenticated visit to `/dashboard` redirects.
 2. **Create idea → appears on dashboard → edit → add task → delete.**
@@ -383,8 +383,14 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **Notes:** Next.js 16 deprecates the `middleware.ts` file name in favour of `proxy.ts` (codemod: `npx @next/codemod@canary middleware-to-proxy .`). It still works; renaming is a small follow-up, not a bug. In jsdom, an aborted fetch's `DOMException` is not `instanceof Error` (different JS realm), so the chat Stop test uses a same-realm `Error` named `AbortError`, matching real browsers.
 
 ### Phase 4 — E2E journeys
-- [ ] Playwright config; four journeys (§6.2); console-error guard
-- **Exit:** journeys pass against local compose stack; read-only subset isolated as `smoke`.
+- [x] `docker-compose.e2e.yml`: throwaway Postgres/Redis/Mongo + backend + frontend built from their Dockerfiles; no env files; backend internet blocked via a dead proxy (verified: outgoing calls fail in ~0.02 s)
+- [x] Playwright (`@playwright/test`, Chromium) runs on the host against `http://localhost:3100`; `npm run test:e2e`
+- [x] Four journeys (§6.2): sign up → verify (link from backend log) → log in → log out, plus the logged-out redirect; create → edit → add/remove task → delete with confirmation; silent session renewal after the access cookie disappears; agent proposal Accept/Reject on `/dashboard/agent-preview`
+- [x] Console-error guard on every journey — proven to fail a deliberate `console.error` probe
+- [x] Read-only `@smoke` subset (`npm run test:smoke`): login page loads cleanly, dashboard is protected. With `E2E_BASE_URL` set (a real deployment) only smoke runs; the journeys skip themselves so they can never create data on a live site
+- **Exit:** ✅ 4 journeys + 2 smoke pass in ~7 s; **12/12 across 3 back-to-back runs**; `tsc` + `eslint` clean; no new bugs found.
+- **Notes:** each journey starts from clean rate-limit counters on the throwaway Redis (the app's brute-force limit of 5 per IP per 15 min otherwise trips on repeated local runs; the limiter stays active within a journey). The Playwright browser cache (~590 MB: Chromium + headless shell + ffmpeg) lives outside the repo and can be deleted; `npx playwright install chromium` restores it.
+- **How to run:** `docker compose -f docker-compose.e2e.yml up -d --build --wait` → `cd frontend && npm run test:e2e` → `docker compose -f docker-compose.e2e.yml down -v`.
 
 ### Phase 5 — CI
 - [ ] `ci.yml`, `codeql.yml`, `dependabot.yml`
@@ -486,6 +492,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-12 | 4 | End-to-end journeys (Playwright) | `docker-compose.e2e.yml` + 4 journeys + 2 read-only smoke checks, all passing (~7 s), stable 12/12 over 3 runs; console-error guard proven. No new bugs. Files uncommitted. |
 | 2026-12-12 | 3 | Fixed BUG-007 in code (owner-approved) | Shared guard `lib/same-site.ts` (JSON-only + same-origin) on login, session and oauth-token routes. Frontend suite **87 passed, 0 expected-fail**; the 4 cross-site tests fail on the old code. `tsc` + `eslint` clean. Verified end to end on the running app: cross-site requests `200 + cookie → 415, no cookie`; JSON from another site `403`; own login still `200`. Files uncommitted. |
 | 2026-12-12 | 3 | Frontend unit/component tests | Vitest 4 + Testing Library; 73 tests (71 pass, 2 expected-fail pin **BUG-007**: cookie-setting BFF routes accept cross-site form posts). Coverage 35 % overall, critical auth paths 97–100 %. `tsc` + `eslint` clean. Files uncommitted. |
 | 2026-12-11 | 2 | Fixed BUG-006 (owner-approved) | `reset_password` now revokes all of the user's refresh tokens in the same transaction. Reproduced and re-verified end to end on the local stack (old session `200 → 401`). Test fails on old code, passes on new. Full suite **255 passed, 0 xfail**. Files uncommitted. |
