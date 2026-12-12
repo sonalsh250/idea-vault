@@ -9,6 +9,9 @@ real-time AI chat, and a human-in-the-loop **AI Agent** that proposes changes be
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-idea--vault-2563eb?style=for-the-badge&logo=render&logoColor=white)](https://www.idea-vault.mlguppy.site)
 
+[![CI](https://github.com/sonalsh250/idea-vault/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sonalsh250/idea-vault/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/sonalsh250/idea-vault/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/sonalsh250/idea-vault/actions/workflows/codeql.yml)
+
 ![Next.js](https://img.shields.io/badge/Next.js_16-000000?style=flat&logo=next.js&logoColor=white)
 ![React](https://img.shields.io/badge/React_19-20232A?style=flat&logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white)

@@ -15,6 +15,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🟢 Fixed |
 | BUG-006 | Resetting a password doesn't log out existing sessions | High | 🟢 Fixed |
 | BUG-007 | Another website can secretly sign a visitor into a different account | Medium | 🟢 Fixed |
+| BUG-008 | Known security vulnerabilities in shipped dependencies | High | 🔴 Open |
 
 ---
 
@@ -375,6 +376,47 @@ an "attacker" account in the local database; requests shaped exactly like a hidd
 
 **Guarding tests:** `frontend/tests/api/auth-routes.test.ts` (5 cross-site tests) and
 `frontend/tests/lib/same-site.test.ts` (11 tests for the guard itself).
+
+---
+
+## BUG-008 — Known security vulnerabilities in shipped dependencies
+
+- **Severity:** High (security; includes "critical" advisories)
+- **Status:** 🔴 Open — logged, not fixed
+- **Found:** 2026-12-12, Phase 5 (the first CI run's dependency audit)
+- **Where:** `backend/requirements.txt` and `frontend/package.json`
+
+**What happens**
+The libraries the app ships with have publicly known security problems. Nothing in our own code
+is wrong, but attackers know about these and scan for them.
+
+**What the audit found**
+- **Backend (3 advisories):** `python-jose` 3.5.0, the library that creates and checks login
+  tokens, and `ecdsa` 0.19.2, which it pulls in. **No fixed version exists** for either, so the fix
+  is to switch to a maintained JWT library (for example `PyJWT`), not just to upgrade.
+- **Frontend production dependencies (32 advisories: 5 critical, 15 high, 11 moderate, 1 low),
+  all with fixes available.** The ones the app uses directly include `next` (16.2.4), `next-auth`,
+  `@sentry/nextjs`, `axios` and `zod`.
+- **Easy part:** `shadcn` is a command-line tool for adding UI components, but it is listed as a
+  *production* dependency. It drags a whole server stack (`hono`, `express`, an MCP SDK and more)
+  into production and accounts for many of the advisories. It belongs in dev dependencies.
+
+**Who is affected**
+Everyone using the live site, to different degrees per advisory. Not yet checked which advisories
+actually apply to how this app uses each library.
+
+**How it was found**
+The `Dependency audit` job in CI (`pip-audit` and `npm audit --omit=dev`), reproduced locally.
+
+**Fix**
+Not fixed yet. Suggested, in small steps, each with the full test suite as the safety net:
+1. Move `shadcn` to dev dependencies.
+2. Upgrade `next`, `@sentry/nextjs`, `axios`, `zod`, `next-auth` within their current major
+   versions where possible.
+3. Replace `python-jose` with `PyJWT` (only `security.py` creates/checks tokens).
+4. Once clean, make the audit job blocking instead of report-only.
+
+**Guarding check:** the CI `Dependency audit` job (report-only for now).
 
 ---
 
