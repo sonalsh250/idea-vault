@@ -1,5 +1,6 @@
-# Weekly dependency-update pull requests. Minor and patch updates are grouped
-# into one PR per ecosystem to keep the noise down; CI checks every PR.
+# Weekly dependency-update pull requests, at most two per ecosystem per week:
+# one for minor + patch updates, one for major updates. CI checks every PR.
+# If a grouped major PR fails, do the breaking upgrade by hand as its own change.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -10,6 +11,8 @@ updates:
     groups:
       python-minor-and-patch:
         update-types: [minor, patch]
+      python-major:
+        update-types: [major]
 
   - package-ecosystem: npm
     directory: /frontend
@@ -19,6 +22,19 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+      npm-major:
+        update-types: [major]
+    # The frontend runs on Node 20 (Dockerfile + CI). These majors need Node 22+,
+    # so they wait for the planned Node 22 move (pipeline.md, R-9). Remove then.
+    ignore:
+      - dependency-name: "vitest"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@vitest/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "jsdom"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /

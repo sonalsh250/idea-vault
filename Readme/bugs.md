@@ -15,7 +15,8 @@ Nothing here is fixed until the owner approves it.
 | BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🟢 Fixed |
 | BUG-006 | Resetting a password doesn't log out existing sessions | High | 🟢 Fixed |
 | BUG-007 | Another website can secretly sign a visitor into a different account | Medium | 🟢 Fixed |
-| BUG-008 | Known security vulnerabilities in shipped dependencies | High | 🔴 Open |
+| BUG-008 | Known security vulnerabilities in shipped dependencies | High | 🟢 Fixed |
+| BUG-009 | Frontend build fails if Google Fonts can't be reached | Medium | 🟢 Fixed |
 
 ---
 
@@ -382,7 +383,7 @@ an "attacker" account in the local database; requests shaped exactly like a hidd
 ## BUG-008 — Known security vulnerabilities in shipped dependencies
 
 - **Severity:** High (security; includes "critical" advisories)
-- **Status:** 🔴 Open — logged, not fixed
+- **Status:** 🟢 Fixed 2026-12-12 (5 moderate, build-time-only advisories remain; see below)
 - **Found:** 2026-12-12, Phase 5 (the first CI run's dependency audit)
 - **Where:** `backend/requirements.txt` and `frontend/package.json`
 
@@ -409,14 +410,89 @@ actually apply to how this app uses each library.
 The `Dependency audit` job in CI (`pip-audit` and `npm audit --omit=dev`), reproduced locally.
 
 **Fix**
-Not fixed yet. Suggested, in small steps, each with the full test suite as the safety net:
-1. Move `shadcn` to dev dependencies.
-2. Upgrade `next`, `@sentry/nextjs`, `axios`, `zod`, `next-auth` within their current major
-   versions where possible.
-3. Replace `python-jose` with `PyJWT` (only `security.py` creates/checks tokens).
-4. Once clean, make the audit job blocking instead of report-only.
+- **Backend:** swapped `python-jose` for `PyJWT`, a maintained library that does the same job.
+  Only `security.py` creates and checks login tokens, so the change is a few lines. The token
+  format is identical (HS256), so **people who are already logged in stay logged in**. A new test
+  proves it with a token made by the old library. `python-jose` and `ecdsa` are gone.
+- **Frontend:**
+  - Removed `next-auth`. It was installed but never used (only mentioned in two comments).
+  - Moved `shadcn` to dev dependencies. It is only needed while building, for one CSS import, and
+    the Docker build stage installs dev dependencies.
+  - Upgraded within the same major versions: `next` 16.2.4 → 16.5.1 (and `eslint-config-next` to
+    match), `@sentry/nextjs` → 10.78, `axios` → 1.22, `zod` → 4.6.7. Let `npm audit fix` update the
+    rest of the libraries those pull in.
+  - Cleared two Sentry deprecation notices the upgrade showed in `next.config.ts` (new import
+    path, and the new name of the debug-logging option).
+- **CI:** the `Dependency audit` job is now a real gate. It fails on any known-vulnerable Python
+  package or any high/critical npm advisory, and always writes the full report to the run summary.
 
-**Guarding check:** the CI `Dependency audit` job (report-only for now).
+**What is left (accepted for now)**
+5 *moderate* npm advisories, all inside Sentry's build plugin (`glob` / `minimatch` file matching).
+That code runs only while building, on our own files, never in the live site. The only fix is the
+Sentry 11 major upgrade, which is a separate, larger change.
+
+**Tested end to end**
+
+| Check | Before | After |
+|---|---|---|
+| `pip-audit` (backend) | 3 advisories, no fix available | **No known vulnerabilities** |
+| `npm audit --omit=dev` (frontend) | 32: 5 critical, 15 high, 11 moderate, 1 low | **5 moderate** (build-time only), 0 high, 0 critical |
+| Backend suite (unit + integration) | 255 passed | **256 passed** (+1: old-library token still accepted) |
+| Frontend: lint errors / `tsc` / unit tests / build | 0 / clean / 87 passed / passes | 0 / clean / **89 passed** / passes (with no internet) |
+| E2E journeys + smoke on rebuilt images | 6 passed | **6 passed** |
+| Live backend: valid token / other secret / `alg: none` / expired / garbage | 200 / 401 / 401 / 401 / 401 | **200 / 401 / 401 / 401 / 401** |
+| Runtime image contains `next-auth` / `shadcn` / `python-jose` | yes / yes / yes | **no / no / no** |
+
+**Guarding check:** the CI `Dependency audit` job (now blocking), plus Dependabot's weekly update PRs.
+`tests/unit/test_security.py` guards the token rules (forged, unsigned, expired, wrong algorithm, old tokens).
+
+---
+
+## BUG-009 — Frontend build fails if Google Fonts can't be reached
+- **Severity:** Medium
+- **Status:** 🟢 Fixed 2026-12-12
+- **Found:** 2026-12-12, Phase 5 (CI `End-to-end` job)
+- **Where:** `frontend/app/layout.tsx`, `frontend/app/dashboard/layout.tsx`,
+  `frontend/app/(auth)/login/page.tsx`, `frontend/app/(auth)/signup/page.tsx` (`next/font/google`)
+
+**What happens**
+`npm run build` stops with "module not found" on the Plus Jakarta Sans font, and the whole
+frontend image fails to build. The frontend code was unchanged, and the same build had passed on the
+two runs before.
+
+**Why**
+`next/font/google` downloads the font files from Google's servers *during the build*. If that
+download fails for any reason (a network blip, a slow or rate-limited connection), the build fails.
+So every build depends on an outside service being up at that moment.
+
+**Who is affected**
+- CI: an unrelated, random red `End-to-end` job.
+- Production: a Render deploy builds the same Dockerfile, so a deploy can fail the same way. The
+  site that is already running keeps working, because the fonts are bundled once the build succeeds.
+
+**How it was found**
+The CI `End-to-end` job failed at "Start the whole app" on commit `a68f66f`. The log showed
+`module-not-found` coming from the Plus Jakarta Sans font CSS.
+
+**Fix**
+The three fonts (Geist, Geist Mono, Plus Jakarta Sans) now live in the repo as files in
+`frontend/app/fonts/`, together with their open-font licences. They are loaded with
+`next/font/local` from one shared file, `frontend/app/fonts.ts`. Before, each page loaded Plus
+Jakarta Sans from Google separately. Each file is a "variable" font that contains every weight the
+pages use, so the pages look the same. The build no longer contacts Google at all, and visitors'
+browsers don't either.
+
+**Tested end to end**
+
+| Check | Before | After |
+|---|---|---|
+| `npm run build` with the internet blocked | ❌ fails: "issue establishing a connection" for Geist, Geist Mono and Plus Jakarta Sans | ✅ builds; the three font files are bundled into the app |
+| Login page in a browser | font from Google | Plus Jakarta Sans loaded from the app itself; **0** requests to Google |
+| Guard test on the old code / new code | — | fails, listing the 4 files / passes |
+| Frontend unit tests, lint, `tsc` | 87 passed, clean | 89 passed (+2 guard tests), clean |
+
+**Guarding test:** `frontend/tests/lib/fonts.test.ts`. It fails if any source file uses
+`next/font/google` again, or if a font file named in `app/fonts.ts` goes missing.
 
 ---
 

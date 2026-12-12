@@ -1,9 +1,10 @@
 # The quality gate. Every pull request into main (and every push to main) runs:
-#   backend   – lint + 255 unit/integration tests on throwaway databases (coverage floor)
-#   frontend  – lint + type-check + 87 unit tests (coverage floor) + production build
+#   backend   – lint + 256 unit/integration tests on throwaway databases (coverage floor)
+#   frontend  – lint + type-check + 89 unit tests (coverage floor) + production build
 #   e2e       – the whole app in Docker + 4 Playwright journeys and 2 smoke checks
 #   secrets   – gitleaks over the full git history
-# "audit" lists vulnerable dependencies as warnings in the run summary but does not fail (yet).
+#   audit     – fails on any known-vulnerable Python package or high/critical npm advisory
+#               (moderate npm advisories are listed in the run summary only)
 # No production secrets are used anywhere: every job runs on throwaway data.
 name: CI
 
@@ -146,12 +147,10 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 detect --source /repo --redact --no-banner -v
 
   audit:
-    name: Dependency audit (report only)
+    name: Dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true # never blocks merging, even if the tools themselves break
-    # Findings become warnings + a run-summary table instead of a red job.
-    # Remove the "|| warn" handling once BUG-008 is fixed, to make this a real gate.
+    # Real gate since BUG-008 was fixed. The full report always goes to the run summary.
     steps:
       - uses: actions/checkout@v7
 
@@ -166,13 +165,16 @@ jobs:
       - name: Python dependencies (pip-audit)
         run: |
           pip install --quiet pip-audit
-          pip-audit -r backend/requirements.txt > pip-audit.txt 2>&1 \
-            || echo "::warning title=Dependency audit::pip-audit reported vulnerable Python packages (BUG-008). Details in the run summary."
+          rc=0; pip-audit -r backend/requirements.txt > pip-audit.txt 2>&1 || rc=$?
           { echo "### Python dependencies (pip-audit)"; echo '```'; cat pip-audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat pip-audit.txt
+          exit $rc
 
       - name: Node production dependencies (npm audit)
+        if: always() # report both ecosystems even if the Python step failed
         working-directory: frontend
         run: |
-          npm audit --omit=dev --audit-level=high > npm-audit.txt 2>&1 \
-            || echo "::warning title=Dependency audit::npm audit reported high/critical advisories (BUG-008). Details in the run summary."
+          rc=0; npm audit --omit=dev --audit-level=high > npm-audit.txt 2>&1 || rc=$?
           { echo "### Node production dependencies (npm audit)"; echo '```'; cat npm-audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat npm-audit.txt
+          exit $rc

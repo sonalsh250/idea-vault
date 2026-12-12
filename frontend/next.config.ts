@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { withSentryConfig } from "@sentry/nextjs";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -13,5 +13,7 @@ export default withSentryConfig(nextConfig, {
   project: process.env.SENTRY_PROJECT,
   silent: !process.env.CI,
   widenClientFileUpload: true,
-  disableLogger: true,
+  // Replaces the deprecated `disableLogger`. Like it, this only applies to webpack
+  // builds; the default Turbopack build ignores it.
+  webpack: { treeshake: { removeDebugLogging: true } },
 });
