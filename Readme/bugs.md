@@ -14,6 +14,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-004 | "and also" gets treated as its own question | Low | 🟢 Fixed |
 | BUG-005 | Login brute-force limit can be bypassed with a fake IP header | High | 🟢 Fixed |
 | BUG-006 | Resetting a password doesn't log out existing sessions | High | 🟢 Fixed |
+| BUG-007 | Another website can secretly sign a visitor into a different account | Medium | 🔴 Open |
 
 ---
 
@@ -300,6 +301,48 @@ email was sent, then the real reset API was called)
 **Guarding test:** `tests/integration/test_auth_flow.py::test_resetting_password_logs_out_existing_sessions`
 — now a normal test. It also checks the owner can log in again and that **other users' sessions
 are not affected**. Run against the old code, it fails, which proves it catches this bug.
+
+---
+
+## BUG-007 — Another website can secretly sign a visitor into a different account
+
+- **Severity:** Medium (security, "login CSRF")
+- **Status:** 🔴 Open — logged, not fixed
+- **Found:** 2026-12-12, Phase 3 (frontend route tests)
+- **Where:** `frontend/app/api/auth/session/route.ts` and `frontend/app/api/auth/login/route.ts`
+
+**What happens**
+These two frontend routes set the login cookies. They accept a request from **any website**,
+including a plain HTML form whose body is sent as `text/plain` (browsers send that without asking
+the server first). So a malicious page could make a visitor's browser:
+- call `/api/auth/session` with the attacker's own token, or
+- call `/api/auth/login` with the attacker's own email and password,
+
+and the visitor would end up **logged into the attacker's account** without noticing. Anything
+they then save (ideas, notes) goes into the attacker's account, where the attacker can read it.
+
+**Why**
+The routes never check where the request came from (the `Origin` header) or that the body is
+really JSON. Next.js only adds that origin check automatically for Server Actions, not for route
+handlers like these (stated in the Next.js 16 data-security docs).
+
+**Who is affected**
+Any visitor who opens a malicious page while using the site. It does **not** let an attacker
+into the victim's own account; it pulls the victim into the attacker's.
+
+**How it was found**
+Route tests sent a cross-site request (`Origin: https://evil.example`, `Content-Type: text/plain`).
+Both routes answered **200** and set the login cookie, for `/api/auth/session` with the
+attacker-supplied token value. *Proven at the route level; the full attack in a real browser has
+not been demonstrated.*
+
+**Fix**
+Not fixed yet. Suggested: in both routes, refuse the request (403) unless the `Origin` header
+matches the site's own address, and require `Content-Type: application/json`. A small shared helper
+can do this for every cookie-setting route.
+
+**Guarding tests:** `frontend/tests/api/auth-routes.test.ts`, "cross-site requests to cookie-setting
+routes" (2 tests, marked "expected to fail" until fixed)
 
 ---
 

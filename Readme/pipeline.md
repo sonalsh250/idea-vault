@@ -229,7 +229,7 @@ Unit tests cannot judge that, so it gets an evaluation harness.
 ## 6. Frontend test plan
 
 ### 6.1 Unit / component (Vitest + Testing Library)
-Co-located `*.test.ts(x)`. Run: `cd frontend && npm test`.
+Tests live in `frontend/tests/` (mirroring `app/`, `lib/`, `components/`), not inside `app/`, so they can never be mistaken for routes. Run: `cd frontend && npm test`.
 
 | Target | What is asserted | Why |
 |---|---|---|
@@ -376,9 +376,11 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **How to run:** `docker compose -f docker-compose.test.yml run --rm tests` (everything) · `PYTEST_ARGS="-q tests/integration" docker compose -f docker-compose.test.yml run --rm tests` (just integration) · `docker compose -f docker-compose.test.yml down -v` (clean up).
 
 ### Phase 3 — Frontend unit/component tests
-- [ ] Vitest + Testing Library + coverage; `npm test` script
-- [ ] Tests per §6.1
-- **Exit:** `npm test` green; BFF cookie/refresh behaviour asserted.
+- [x] Vitest 4 + Testing Library + jsdom + v8 coverage (dev-only); `npm test`, `npm run test:watch`, `npm run test:coverage`. Setup follows the Next.js 16 bundled Vitest guide; the `@/` alias uses Vite's built-in `resolve.tsconfigPaths` instead of an extra plugin. **Vitest 4, not 5:** v5 requires Node 22+ type definitions, while this app runs on Node 20 (Dockerfile) and pins `@types/node` 20; jest-dom is pinned to v6 for the same reason.
+- [x] Tests per §6.1 — 73 tests in 7 files: `middleware.ts` (18: valid/expired/forged/`alg:none` tokens, silent refresh + cookie flags, backend down, redirects, matcher via `unstable_doesMiddlewareMatch`), BFF auth routes (12: httpOnly cookies, no tokens in bodies, error pass-through, logout clears cookies even if backend is down), `lib/server-api.ts` (9: one refresh, one retry, no loop, single refresh under concurrency), `lib/api.ts` (5: same for the browser axios client, redirect to `/login?error=session_expired`), DiffView/ProposalCard (8: no double-apply, stays actionable on failure), login/signup forms (11: validation, backend messages incl. the 72-byte limit), chat window (9: SSE split across chunks, malformed events skipped, session reuse, 429/401/error states, agent proposals, Stop keeps the partial answer, per-user history)
+- [x] Bugs found are logged in `bugs.md`, not fixed until approved → **BUG-007** (open)
+- **Exit:** ✅ `npm test` green: **71 passed, 2 expected-fail (BUG-007)** in ~3 s, no backend, no Docker, no network. `tsc --noEmit` and `eslint` clean.
+- **Notes:** Next.js 16 deprecates the `middleware.ts` file name in favour of `proxy.ts` (codemod: `npx @next/codemod@canary middleware-to-proxy .`). It still works; renaming is a small follow-up, not a bug. In jsdom, an aborted fetch's `DOMException` is not `instanceof Error` (different JS realm), so the chat Stop test uses a same-realm `Error` named `AbortError`, matching real browsers.
 
 ### Phase 4 — E2E journeys
 - [ ] Playwright config; four journeys (§6.2); console-error guard
@@ -484,6 +486,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-12 | 3 | Frontend unit/component tests | Vitest 4 + Testing Library; 73 tests (71 pass, 2 expected-fail pin **BUG-007**: cookie-setting BFF routes accept cross-site form posts). Coverage 35 % overall, critical auth paths 97–100 %. `tsc` + `eslint` clean. Files uncommitted. |
 | 2026-12-11 | 2 | Fixed BUG-006 (owner-approved) | `reset_password` now revokes all of the user's refresh tokens in the same transaction. Reproduced and re-verified end to end on the local stack (old session `200 → 401`). Test fails on old code, passes on new. Full suite **255 passed, 0 xfail**. Files uncommitted. |
 | 2026-12-11 | 2 | Backend integration & security tests | `docker-compose.test.yml` + 58 integration tests against real Postgres/Redis/Mongo. Full suite **254 passed, 1 xfail**, ~40 s, combined coverage **68 %** (API routes 75–96 %, `rate_limit` 100 %). Isolation matrix: all attacks refused. Found **BUG-006** (password reset keeps old sessions) — logged, open. Files uncommitted. |
 | 2026-12-11 | 1 | Fixed BUG-005 (owner chose per-account limit) | Failed logins counted per email (SHA-256 key, unknown emails counted, reset on success); per-IP layer kept. Verified end to end through the real BFF with spoofed IPs (`401×5 → 429`, was `401×7`). 6 new tests (4 fail on old code). Suite **197 passed**. Residual: credential stuffing with spoofed IPs needs Render proxy-chain check (before Phase 6). Files uncommitted. |
@@ -497,7 +500,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 |---|---|---|
 | Backend coverage baseline (unit only, line+branch) | **30 %** total. Well-covered: `intent_classifier` 98 %, `schemas/idea` 98 %, `config` 96 %, `llm_client` 84 %, `schemas/agent` 86 %. 0 % by design until Phase 2: `api/*`, `main.py`, `rag_service`, `rate_limit`, DB layers | 2026-12-11 |
 | Backend coverage, unit + integration | **68 %** total (from 44 % unit-only). Lowest: `auth.py` 46 % (Google OAuth flow untested), `profile.py` 49 %, `session_service` 50 % (rolling summary path) | 2026-12-11 |
-| Frontend coverage baseline | — | — |
+| Frontend coverage baseline | **35 %** overall (statements). Critical paths: `middleware.ts` 100 %, `lib/server-api.ts` 100 %, `lib/api.ts` 97 %, auth BFF routes 95–100 %, `DiffView` 100 %. Untested so far: the thin ideas/tasks/profile proxy routes and most page components | 2026-12-12 |
 | CI wall-clock (green PR) | — | — |
 | Rollback rehearsal time | — | — |
 | Live intent-eval accuracy (v1) | — | — |
