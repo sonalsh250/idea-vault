@@ -24,15 +24,9 @@ updates:
         update-types: [minor, patch]
       npm-major:
         update-types: [major]
-    # The frontend runs on Node 20 (Dockerfile + CI). These majors need Node 22+,
-    # so they wait for the planned Node 22 move (pipeline.md, R-9). Remove then.
+    # Node's type definitions must match the Node version we run (24: Dockerfile + CI).
+    # Bump this together with the runtime, not on its own.
     ignore:
-      - dependency-name: "vitest"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@vitest/*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "jsdom"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 

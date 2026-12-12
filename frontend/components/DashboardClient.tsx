@@ -39,6 +39,60 @@ function capitalizePriority(s: string): Priority {
   return (s.charAt(0).toUpperCase() + s.slice(1)) as Priority;
 }
 
+// ── Data loading (plain functions; the component applies the results) ─────────
+
+async function loadIdeas(collectionKey: CollectionFilter): Promise<Idea[]> {
+  const params = new URLSearchParams({ limit: "100" });
+  if (collectionKey === "none") params.set("collectionId", "none");
+  else if (collectionKey !== "all") params.set("collectionId", collectionKey);
+
+  const res = await fetch(`/api/ideas/list?${params.toString()}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to load ideas");
+
+  const data = await res.json() as {
+    items: Array<{
+      _id: string;
+      title: string;
+      description?: string;
+      tags: string[];
+      status: string;
+      priority: string;
+      createdAt: string;
+      collectionId?: string | null;
+      tasks?: Task[];
+    }>;
+  };
+
+  return data.items.map((ideaItem) => ({
+    id: ideaItem._id,
+    title: ideaItem.title,
+    description: ideaItem.description ?? "",
+    tags: ideaItem.tags ?? [],
+    status: capitalizeStatus(ideaItem.status),
+    priority: capitalizePriority(ideaItem.priority),
+    createdAt: ideaItem.createdAt,
+    collectionId: ideaItem.collectionId ?? null,
+    tasks: ideaItem.tasks ?? [],
+  }));
+}
+
+async function loadCollections(): Promise<{ collections: Collection[]; uncategorised: number }> {
+  const [collectionsRes, uncategorisedRes] = await Promise.all([
+    fetch("/api/collections", { cache: "no-store" }),
+    fetch("/api/ideas/list?limit=1&collectionId=none", { cache: "no-store" }),
+  ]);
+
+  if (!collectionsRes.ok) throw new Error("Failed to load collections");
+  const collections = await collectionsRes.json() as Collection[];
+
+  let uncategorised = 0;
+  if (uncategorisedRes.ok) {
+    const uncategorisedData = await uncategorisedRes.json() as { total?: number };
+    uncategorised = uncategorisedData.total ?? 0;
+  }
+  return { collections, uncategorised };
+}
+
 function hexToRgba(hex: string, alpha: number) {
   const clean = hex.replace("#", "");
   const normalized = clean.length === 3
@@ -318,80 +372,51 @@ export default function DashboardClient({ ideas, userName, userId, loading }: {
 
   const allIdeasCount = collections.reduce((acc, c) => acc + c.ideaCount, 0) + uncategorisedCount;
 
-  async function fetchIdeasByCollection(collectionKey: CollectionFilter) {
-    setIdeasLoading(true);
-    try {
-      const params = new URLSearchParams({ limit: "100" });
-      if (collectionKey === "none") params.set("collectionId", "none");
-      else if (collectionKey !== "all") params.set("collectionId", collectionKey);
-
-      const res = await fetch(`/api/ideas/list?${params.toString()}`, { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load ideas");
-
-      const data = await res.json() as {
-        items: Array<{
-          _id: string;
-          title: string;
-          description?: string;
-          tags: string[];
-          status: string;
-          priority: string;
-          createdAt: string;
-          collectionId?: string | null;
-          tasks?: Task[];
-        }>;
-      };
-
-      setIdeasState(data.items.map((ideaItem) => ({
-        id: ideaItem._id,
-        title: ideaItem.title,
-        description: ideaItem.description ?? "",
-        tags: ideaItem.tags ?? [],
-        status: capitalizeStatus(ideaItem.status),
-        priority: capitalizePriority(ideaItem.priority),
-        createdAt: ideaItem.createdAt,
-        collectionId: ideaItem.collectionId ?? null,
-        tasks: ideaItem.tasks ?? [],
-      })));
-    } catch {
-      setIdeasState([]);
-    } finally {
-      setIdeasLoading(false);
-    }
-  }
-
-  async function fetchCollections() {
+  // Bumping this number reloads the collections (after create/delete).
+  const [collectionsVersion, setCollectionsVersion] = useState(0);
+  function reloadCollections() {
     setCollectionsLoading(true);
-    try {
-      const [collectionsRes, uncategorisedRes] = await Promise.all([
-        fetch("/api/collections", { cache: "no-store" }),
-        fetch("/api/ideas/list?limit=1&collectionId=none", { cache: "no-store" }),
-      ]);
-
-      if (!collectionsRes.ok) throw new Error("Failed to load collections");
-      const collectionData = await collectionsRes.json() as Collection[];
-      setCollections(collectionData);
-
-      if (uncategorisedRes.ok) {
-        const uncategorisedData = await uncategorisedRes.json() as { total?: number };
-        setUncategorisedCount(uncategorisedData.total ?? 0);
-      } else {
-        setUncategorisedCount(0);
-      }
-    } catch {
-      setCollections([]);
-      setUncategorisedCount(0);
-    } finally {
-      setCollectionsLoading(false);
-    }
+    setCollectionsVersion((v) => v + 1);
   }
 
+  // Results are applied only if this effect is still current ("ignore"), so a slow
+  // older response can never overwrite a newer one.
   useEffect(() => {
-    void fetchCollections();
-  }, []);
+    let ignore = false;
+    loadCollections().then(
+      ({ collections: loaded, uncategorised }) => {
+        if (ignore) return;
+        setCollections(loaded);
+        setUncategorisedCount(uncategorised);
+        setCollectionsLoading(false);
+      },
+      () => {
+        if (ignore) return;
+        setCollections([]);
+        setUncategorisedCount(0);
+        setCollectionsLoading(false);
+      },
+    );
+    return () => { ignore = true; };
+  }, [collectionsVersion]);
 
+  // The spinner is turned on by whoever changes the collection (selectCollection,
+  // handleDeleteCollection). The first load needs none: the server already sent the ideas.
   useEffect(() => {
-    void fetchIdeasByCollection(activeCollection);
+    let ignore = false;
+    loadIdeas(activeCollection).then(
+      (loaded) => {
+        if (ignore) return;
+        setIdeasState(loaded);
+        setIdeasLoading(false);
+      },
+      () => {
+        if (ignore) return;
+        setIdeasState([]);
+        setIdeasLoading(false);
+      },
+    );
+    return () => { ignore = true; };
   }, [activeCollection]);
 
   async function handleCreateCollection() {
@@ -423,7 +448,7 @@ export default function DashboardClient({ ideas, userName, userId, loading }: {
       setCollectionName("");
       setCollectionEmoji("📁");
       setCollectionColor("#0ea5e9");
-      await fetchCollections();
+      reloadCollections();
     } catch (error) {
       setCollectionError(error instanceof Error ? error.message : "Failed to create collection");
     } finally {
@@ -437,9 +462,10 @@ export default function DashboardClient({ ideas, userName, userId, loading }: {
       if (!res.ok) throw new Error("Failed to delete collection");
 
       if (activeCollection === id) {
+        setIdeasLoading(true);
         setActiveCollection("all");
       }
-      await fetchCollections();
+      reloadCollections();
     } catch {
       // keep silent: UI state remains consistent on next refresh
     }
@@ -468,6 +494,7 @@ export default function DashboardClient({ ideas, userName, userId, loading }: {
         : collections.find((c) => c._id === activeCollection)?.name ?? "Collection";
 
   const selectCollection = (key: CollectionFilter) => {
+    if (key !== activeCollection) setIdeasLoading(true);
     setActiveCollection(key);
     setDrawerOpen(false);
   };

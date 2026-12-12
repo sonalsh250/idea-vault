@@ -6,7 +6,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
-import api from "@/lib/api";
 import GoogleButton from "./GoogleButton";
 
 // ── Zod schema ────────────────────────────────────────────────────────────────
@@ -149,6 +148,7 @@ export default function LoginForm() {
     // protection, then redirects to Google. On return, the backend issues our
     // own JWT + refresh token and redirects to /auth/callback with them.
     const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api";
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full navigation to the backend's OAuth endpoint, not a Next.js page
     window.location.href = `${apiBase}/auth/google`;
   };
 

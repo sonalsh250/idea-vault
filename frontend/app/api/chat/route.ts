@@ -13,7 +13,7 @@
  */
 
 import { cookies } from "next/headers";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import * as http from "node:http";
 import * as https from "node:https";
 import { URL } from "node:url";

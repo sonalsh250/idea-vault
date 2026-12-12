@@ -50,7 +50,7 @@ async function tryRefresh(req: NextRequest): Promise<string | null> {
   }
 }
 
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const token = req.cookies.get("access_token")?.value;
 
@@ -101,7 +101,7 @@ export async function middleware(req: NextRequest) {
   return NextResponse.next();
 }
 
-// Only run middleware on these paths — skip static files, images, api routes
+// Only run the proxy on these paths — skip static files, images, api routes
 export const config = {
   matcher: [
     "/dashboard/:path*",

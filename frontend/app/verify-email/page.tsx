@@ -12,36 +12,34 @@ import Link from "next/link";
  */
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
-  const [status, setStatus] = useState<"loading" | "success" | "error">(
-    "loading"
-  );
-  const [message, setMessage] = useState("");
+  const token = searchParams.get("token");
+  const [result, setResult] = useState<{ status: "success" | "error"; message: string } | null>(null);
 
   useEffect(() => {
-    const token = searchParams.get("token");
-
-    if (!token) {
-      setStatus("error");
-      setMessage("Verification link is invalid. Please check your email for the correct link.");
-      return;
-    }
+    if (!token) return; // handled below without a request
 
     fetch(`/api/auth/verify-email?token=${encodeURIComponent(token)}`)
       .then((res) => res.json())
       .then((data) => {
         if (data.message) {
-          setStatus("success");
-          setMessage(data.message);
+          setResult({ status: "success", message: data.message });
         } else {
-          setStatus("error");
-          setMessage(data.detail ?? "Verification failed. Please request a new link.");
+          setResult({
+            status: "error",
+            message: data.detail ?? "Verification failed. Please request a new link.",
+          });
         }
       })
       .catch(() => {
-        setStatus("error");
-        setMessage("Something went wrong. Please try again.");
+        setResult({ status: "error", message: "Something went wrong. Please try again." });
       });
-  }, [searchParams]);
+  }, [token]);
+
+  // No token in the link: show the error straight away (derived, not stored).
+  const status = !token ? "error" : result?.status ?? "loading";
+  const message = !token
+    ? "Verification link is invalid. Please check your email for the correct link."
+    : result?.message ?? "";
 
   return (
     <div className="text-center">

@@ -15,7 +15,9 @@ import { POST as login } from "@/app/api/auth/login/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import { POST as oauthToken } from "@/app/api/auth/oauth-token/route";
 import { POST as refresh } from "@/app/api/auth/refresh/route";
-import { DELETE as clearSession, POST as setSession } from "@/app/api/auth/session/route";
+import * as sessionRoute from "@/app/api/auth/session/route";
+
+const clearSession = sessionRoute.DELETE;
 
 beforeEach(() => {
   store.current = fakeCookieStore();
@@ -135,10 +137,8 @@ describe("logout and session clearing", () => {
     expectBothCookiesCleared(await clearSession());
   });
 
-  it("POST /api/auth/session rejects a request without a token", async () => {
-    const res = await setSession(jsonRequest("/api/auth/session", {}));
-    expect(res.status).toBe(400);
-    expect(setCookies(res)).toEqual([]);
+  it("/api/auth/session can only clear cookies, never set them (POST was unused and removed)", () => {
+    expect(Object.keys(sessionRoute)).toEqual(["DELETE"]);
   });
 });
 
@@ -165,12 +165,6 @@ function crossSiteFormPost(path: string, body: unknown) {
 }
 
 describe("cross-site requests to cookie-setting routes (regression for BUG-007)", () => {
-  it("/api/auth/session refuses a cross-site form post and sets no cookie", async () => {
-    const res = await setSession(crossSiteFormPost("/api/auth/session", { access_token: "attacker-token" }));
-    expect(res.status).toBe(415);
-    expect(setCookies(res)).toEqual([]);
-  });
-
   it("/api/auth/login refuses a cross-site form post without contacting the backend", async () => {
     const fetchMock = mockFetch(backendLoginOk());
     const res = await login(crossSiteFormPost("/api/auth/login", { email: "attacker@example.com", password: "x" }));

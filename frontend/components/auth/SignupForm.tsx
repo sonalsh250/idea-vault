@@ -174,9 +174,10 @@ export default function SignupForm() {
     }
   };
 
-  // ── Google OAuth handler (placeholder — wired to next-auth in a later step) ──
+  // ── Google OAuth handler (same backend flow as on the login page) ──
   const handleGoogleSignIn = () => {
     const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api";
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full navigation to the backend's OAuth endpoint, not a Next.js page
     window.location.href = `${apiBase}/auth/google`;
   };
 

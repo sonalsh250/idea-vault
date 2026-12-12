@@ -2,8 +2,8 @@
  * GoogleButton — the "Continue with Google" OAuth button.
  *
  * Remains white in both light and dark modes (Google branding requirement).
- * On click it calls the onSignIn prop — the signup page wires this to
- * next-auth's signIn("google") when that provider is configured.
+ * On click it calls the onSignIn prop; the login and signup forms send the
+ * browser to the backend's Google OAuth endpoint (/api/auth/google).
  */
 
 interface GoogleButtonProps {
