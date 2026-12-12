@@ -14,7 +14,7 @@
     "test:smoke": "playwright test --grep @smoke"
   },
   "dependencies": {
-    "@hookform/resolvers": "^5.2.2",
+    "@hookform/resolvers": "^7.0.12",
     "@sentry/nextjs": "^10.78.0",
     "axios": "^1.22.0",
     "class-variance-authority": "^0.7.1",
