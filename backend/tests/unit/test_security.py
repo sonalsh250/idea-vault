@@ -8,8 +8,8 @@ import base64
 import json
 from datetime import datetime, timedelta, timezone
 
+import jwt
 import pytest
-from jose import jwt
 
 from app.core import security
 from app.core.config import settings
@@ -61,7 +61,7 @@ def test_expired_token_is_rejected(monkeypatch):
 def test_token_signed_with_another_secret_is_rejected():
     forged = jwt.encode(
         {"sub": "user-123", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
-        "attacker-secret",
+        "attacker-secret-that-is-long-enough-for-hs256",
         algorithm="HS256",
     )
     assert security.decode_access_token(forged) is None
@@ -85,6 +85,8 @@ def test_alg_none_token_is_rejected():
     assert security.decode_access_token(unsigned) is None
 
 
+# HS512 recommends a longer key than our HS256 secret; irrelevant to what this test checks.
+@pytest.mark.filterwarnings("ignore::jwt.warnings.InsecureKeyLengthWarning")
 def test_token_with_a_different_algorithm_is_rejected():
     # Only the configured algorithm is accepted, even with the right secret.
     token = jwt.encode(
@@ -107,6 +109,20 @@ def test_token_without_subject_yields_none():
         algorithm=settings.ALGORITHM,
     )
     assert security.decode_access_token(token) is None
+
+
+# Made by python-jose (the library used before PyJWT, BUG-008) with the test secret
+# and exp = 2100-01-01. Proves logged-in users stay logged in across the switch.
+_TOKEN_FROM_PYTHON_JOSE = (
+    # Test-secret token with no real data; gitleaks:allow marks it as reviewed.
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsImV4cCI6NDEwMjQ0NDgwMH0."  # gitleaks:allow
+    "M83DP3Ycv6Eb4xTM6u_L4R-WRKAZcCKQDRxIl7kq2lI"  # gitleaks:allow
+)
+
+
+def test_token_issued_by_the_previous_jwt_library_still_works():
+    assert settings.SECRET_KEY == "test-secret-key-not-for-production-0123456789abcdef"
+    assert security.decode_access_token(_TOKEN_FROM_PYTHON_JOSE) == "user-123"
 
 
 # ── Refresh tokens ──────────────────────────────────────────────────────────

@@ -393,7 +393,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **How to run:** `docker compose -f docker-compose.e2e.yml up -d --build --wait` → `cd frontend && npm run test:e2e` → `docker compose -f docker-compose.e2e.yml down -v`.
 
 ### Phase 5 — CI
-- [x] `ci.yml`: five parallel jobs: **Backend** (ruff + unit + integration tests on throwaway Postgres/Redis/Mongo, coverage), **Frontend** (lint, `tsc`, Vitest with coverage), **End-to-end** (Playwright on `docker-compose.e2e.yml`), **Secret scan** (gitleaks, full history), **Dependency audit** (pip-audit + npm audit, *report only* until BUG-008 is fixed). Runs on PRs into `main`, on pushes to `main` (needed for Render's "deploy after CI passes"), and by hand. Branch pushes without a PR do not run CI. Earlier every job ran twice on a PR (once for the push, once for the PR), so that trigger was removed.
+- [x] `ci.yml`: five parallel jobs: **Backend** (ruff + unit + integration tests on throwaway Postgres/Redis/Mongo, coverage), **Frontend** (lint, `tsc`, Vitest with coverage), **End-to-end** (Playwright on `docker-compose.e2e.yml`), **Secret scan** (gitleaks, full history), **Dependency audit** (pip-audit + npm audit; blocking since BUG-008 was fixed). Runs on PRs into `main`, on pushes to `main` (needed for Render's "deploy after CI passes"), and by hand. Branch pushes without a PR do not run CI. Earlier every job ran twice on a PR (once for the push, once for the PR), so that trigger was removed.
 - [x] `codeql.yml` (Python + JavaScript/TypeScript) and `dependabot.yml` (pip, npm, GitHub Actions; weekly, grouped)
 - [x] Branch protection on `main` (ruleset `protect-main`): PR required (0 approvals, solo project), deletions and force pushes blocked, required checks **Backend, Frontend, End-to-end, Secret scan**. Verified through the GitHub API.
 - [x] Coverage-must-not-drop gate: backend `--cov-fail-under=67`, frontend Vitest thresholds (statements 36 / branches 31 / functions 26 / lines 37). README CI + CodeQL badges.
@@ -402,7 +402,9 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **Notes:**
   - The first CI run failed in Frontend: jsdom 31 needs Node 22+, and CI uses Node 20 (the Dockerfile's version), so 4 test files never started. Fixed by pinning jsdom `^29.1.1`, verified in a `node:20-alpine` container.
   - App-code lint: CI runs `ruff check app --select F` (real errors only); the 24 style findings from Phase 1 stay out of scope. Two React lint rules (`set-state-in-effect`, `static-components`) are set to *warn* for 11 existing findings. Tracked follow-up: fix them and switch the rules back to *error*.
-  - The dependency audit found real advisories, logged as **BUG-008** (open). Until it is fixed, the job does not fail: findings show as warnings plus a table in the run summary, so a PR is not shown as failing. Once BUG-008 is fixed, remove the warn-only handling so the audit becomes a real gate.
+  - The dependency audit found real advisories, logged as **BUG-008**. It was warn-only until the fix; it is now **fixed** and the audit is a real gate (fails on any vulnerable Python package or high/critical npm advisory). 5 moderate, build-time-only advisories in Sentry's build plugin remain until the Sentry 11 upgrade. The job is not yet in the ruleset's required checks; add it there if a failing audit should block merging.
+  - A CI run failed once because the frontend build could not download a Google font (**BUG-009**). Fixed: fonts are now files in the repo, so builds never need the internet for fonts.
+  - Next.js 16.5 added a lint rule (`no-location-assign-relative-destination`) that flags 3 deliberate full-page redirects; they are warnings and join the lint follow-up above.
 
 ### Phase 6 — CD, smoke, rollback
 - [ ] Choose trigger (D-2); wire deploy after green CI
@@ -499,6 +501,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-12 | 5 | Fixed BUG-008 and BUG-009 (owner-approved) | BUG-008: python-jose → PyJWT (old tokens still accepted, tested); next-auth removed; shadcn → dev; next 16.5.1, Sentry 10.78, axios 1.22, zod 4.6.7. Audits: backend 3 → 0, frontend 32 → 5 moderate (build-time only); audit job now blocking. BUG-009: fonts bundled via `next/font/local`, build passes with the internet blocked. Backend **256 passed**, frontend **89 passed**, E2E **6 passed** on rebuilt images. Files uncommitted. |
 | 2026-12-12 | 5 | CI, CodeQL, Dependabot, branch protection | All required jobs green in 4 min 8 s. Gate proven with a throwaway broken-test branch (Backend red, then branch deleted). `main` protected by ruleset `protect-main`, verified through the GitHub API. jsdom pinned to 29 for Node 20. **BUG-008** (dependency advisories) logged, open; audit job report-only. |
 | 2026-12-12 | 4 | End-to-end journeys (Playwright) | `docker-compose.e2e.yml` + 4 journeys + 2 read-only smoke checks, all passing (~7 s), stable 12/12 over 3 runs; console-error guard proven. No new bugs. Files uncommitted. |
 | 2026-12-12 | 3 | Fixed BUG-007 in code (owner-approved) | Shared guard `lib/same-site.ts` (JSON-only + same-origin) on login, session and oauth-token routes. Frontend suite **87 passed, 0 expected-fail**; the 4 cross-site tests fail on the old code. `tsc` + `eslint` clean. Verified end to end on the running app: cross-site requests `200 + cookie → 415, no cookie`; JSON from another site `403`; own login still `200`. Files uncommitted. |
