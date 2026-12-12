@@ -23,6 +23,9 @@ export default defineConfig({
       provider: "v8",
       include: ["middleware.ts", "lib/**", "app/api/**", "components/**"],
       exclude: ["components/ui/**"],
+      // Coverage may only go up: floors are today's measured values rounded down
+      // (Readme/pipeline.md §13.1). Raise them as tests are added.
+      thresholds: { statements: 36, branches: 31, functions: 26, lines: 37 },
     },
   },
 });

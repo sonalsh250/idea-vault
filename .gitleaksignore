@@ -1,0 +1,8 @@
+# Reviewed false positives (gitleaks fingerprints).
+# Placeholder 'Bearer <token>' values in curl examples of an old, since-removed steps.md;
+# they are 0-17 characters long and were never real tokens (checked in Phase 0).
+57c1a5dd6ca5fac86faa0d0db818d3919be5996b:steps.md:curl-auth-header:1033
+57c1a5dd6ca5fac86faa0d0db818d3919be5996b:steps.md:curl-auth-header:1051
+3bb06e8b33e0fa379f530d14754e85994d30c03c:steps.md:curl-auth-header:809
+98ff0b2d3b257c87ac1ab2def55b3220259067c4:steps.md:curl-auth-header:657
+98ff0b2d3b257c87ac1ab2def55b3220259067c4:steps.md:curl-auth-header:664
