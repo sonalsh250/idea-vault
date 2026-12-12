@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useMounted } from "@/lib/use-mounted";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -38,6 +39,176 @@ const NAV_LINKS = [
 
 // ── Navbar ────────────────────────────────────────────────────────────────────
 
+// ── Small pieces of the navbar ────────────────────────────────────────────────
+// Defined at module level (not inside Navbar) so React keeps their state, such
+// as hover, across Navbar re-renders.
+
+interface LinkColors {
+  linkColor: string;
+  linkHoverColor: string;
+  linkHoverBg: string;
+  linkActiveBg: string;
+  linkActiveColor: string;
+}
+
+// ── Nav link renderer ──────────────────────────────────────────────────────
+
+function NavLink({
+  href,
+  label,
+  icon: Icon,
+  onClick,
+  mobile = false,
+  onHoverChange,
+  pathname,
+  colors,
+}: {
+  href: string;
+  label: string;
+  icon: React.ElementType;
+  onClick?: () => void;
+  mobile?: boolean;
+  onHoverChange?: (hovered: boolean) => void;
+  pathname: string;
+  colors: LinkColors;
+}) {
+  const { linkColor, linkHoverColor, linkHoverBg, linkActiveBg, linkActiveColor } = colors;
+  const isActive =
+    href === "/dashboard"
+      ? pathname === "/dashboard"           // exact match — avoids false highlight on sub-routes
+      : pathname === href || pathname.startsWith(href + "/");
+  const [hovered, setHovered] = useState(false);
+
+  return (
+    <Link
+      href={href}
+      onClick={onClick}
+      onMouseEnter={() => {
+        setHovered(true);
+        onHoverChange?.(true);
+      }}
+      onMouseLeave={() => {
+        setHovered(false);
+        onHoverChange?.(false);
+      }}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "0.4rem",
+        padding: mobile ? "0.6rem 1rem" : "0.5rem 1rem",
+        borderRadius: 50,
+        fontSize: mobile ? "1rem" : "0.9rem",
+        fontWeight: isActive ? 600 : 500,
+        color: isActive ? linkActiveColor : (hovered ? linkHoverColor : linkColor),
+        background: isActive ? linkActiveBg : (hovered ? linkHoverBg : "transparent"),
+        transition: "all 0.2s ease",
+        textDecoration: "none",
+        width: mobile ? "100%" : "auto",
+      }}
+    >
+      <Icon size={18} />
+      {label}
+    </Link>
+  );
+}
+
+// ── Dropdown item renderer ─────────────────────────────────────────────────
+
+function DropdownItem({
+  icon: Icon,
+  label,
+  onClick,
+  danger = false,
+  loading = false,
+  colors,
+}: {
+  icon: React.ElementType;
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+  loading?: boolean;
+  colors: LinkColors;
+}) {
+  const { linkColor, linkHoverColor, linkHoverBg } = colors;
+  const [hovered, setHovered] = useState(false);
+  const color = danger ? "#FF6B6B" : (hovered ? linkHoverColor : linkColor);
+
+  return (
+    <button
+      role="menuitem"
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      disabled={loading}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "0.6rem",
+        width: "100%",
+        padding: "0.6rem 0.8rem",
+        borderRadius: 12,
+        fontSize: "0.9rem",
+        fontWeight: 500,
+        color,
+        background: hovered ? linkHoverBg : "transparent",
+        border: "none",
+        cursor: loading ? "not-allowed" : "pointer",
+        transition: "all 0.15s ease",
+        textAlign: "left",
+        opacity: loading ? 0.7 : 1,
+      }}
+    >
+      {loading ? <Loader2 size={16} className="animate-spin" /> : <Icon size={16} />}
+      {loading ? "Logging out…" : label}
+    </button>
+  );
+}
+
+// ── Avatar ─────────────────────────────────────────────────────────────────
+
+function Avatar({ user, size = 44 }: { user: NavbarProps["user"]; size?: number }) {
+  const initial = user?.name?.charAt(0).toUpperCase() ?? "?";
+  if (user?.avatarUrl) {
+    return (
+      <img
+        src={user.avatarUrl}
+        alt={user.name}
+        width={size}
+        height={size}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: "50%",
+          objectFit: "cover",
+          border: "3px solid rgba(255,255,255,0.7)",
+          boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
+        }}
+      />
+    );
+  }
+  return (
+    <div
+      style={{
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        background: "linear-gradient(135deg,#A8E6CF,#7ecbf0,#C7CEEA)",
+        border: "3px solid rgba(255,255,255,0.7)",
+        boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "#fff",
+        fontWeight: 700,
+        fontSize: size > 36 ? "1.1rem" : "0.9rem",
+        flexShrink: 0,
+      }}
+    >
+      {initial}
+    </div>
+  );
+}
+
 export default function Navbar({ user }: NavbarProps) {
   const router   = useRouter();
   const pathname = usePathname();
@@ -47,13 +218,12 @@ export default function Navbar({ user }: NavbarProps) {
   const [dropdownOpen, setDropdownOpen]   = useState(false);
   const [mobileOpen,   setMobileOpen]     = useState(false);
   const [loggingOut,   setLoggingOut]     = useState(false);
-  const [mounted,      setMounted]        = useState(false);
   const [desktopNavHovered, setDesktopNavHovered] = useState(false);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // next-themes is SSR-safe only after mount
-  useEffect(() => { setMounted(true); }, []);
+  const mounted = useMounted();
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -97,8 +267,6 @@ export default function Navbar({ user }: NavbarProps) {
     }
   }, [router]);
 
-  const initial = user?.name?.charAt(0).toUpperCase() ?? "?";
-
   // ── Shared styles ──────────────────────────────────────────────────────────
 
   const navbarBgBase = isDark ? "rgba(10,20,34,0.7)" : "rgba(255,255,255,0.66)";
@@ -112,164 +280,12 @@ export default function Navbar({ user }: NavbarProps) {
   const linkHoverBg     = isDark ? "rgba(56,189,248,0.2)" : "rgba(56,189,248,0.16)";
   const linkActiveBg    = isDark ? "rgba(14,165,233,0.28)" : "rgba(14,165,233,0.2)";
   const linkActiveColor = isDark ? "#f0f9ff" : "#0f2f47";
+  const linkColors: LinkColors = { linkColor, linkHoverColor, linkHoverBg, linkActiveBg, linkActiveColor };
 
   const toggleBg  = isDark ? "rgba(10,16,28,0.65)"       : "rgba(255,255,255,0.6)";
   const iconColor = isDark ? "#b8c8e0"                    : "#3d6678";
 
-  const logoGrad  = isDark
-    ? "linear-gradient(135deg,#c0a0f0,#7dd3fc)"
-    : "linear-gradient(135deg,#2d5766,#1e404b)";
-
   const taglineColor = isDark ? "#9abdd2" : "#4f7891";
-
-  // ── Nav link renderer ──────────────────────────────────────────────────────
-
-  function NavLink({
-    href,
-    label,
-    icon: Icon,
-    onClick,
-    mobile = false,
-    onHoverChange,
-  }: {
-    href: string;
-    label: string;
-    icon: React.ElementType;
-    onClick?: () => void;
-    mobile?: boolean;
-    onHoverChange?: (hovered: boolean) => void;
-  }) {
-    const isActive =
-      href === "/dashboard"
-        ? pathname === "/dashboard"           // exact match — avoids false highlight on sub-routes
-        : pathname === href || pathname.startsWith(href + "/");
-    const [hovered, setHovered] = useState(false);
-
-    return (
-      <Link
-        href={href}
-        onClick={onClick}
-        onMouseEnter={() => {
-          setHovered(true);
-          onHoverChange?.(true);
-        }}
-        onMouseLeave={() => {
-          setHovered(false);
-          onHoverChange?.(false);
-        }}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.4rem",
-          padding: mobile ? "0.6rem 1rem" : "0.5rem 1rem",
-          borderRadius: 50,
-          fontSize: mobile ? "1rem" : "0.9rem",
-          fontWeight: isActive ? 600 : 500,
-          color: isActive ? linkActiveColor : (hovered ? linkHoverColor : linkColor),
-          background: isActive ? linkActiveBg : (hovered ? linkHoverBg : "transparent"),
-          transition: "all 0.2s ease",
-          textDecoration: "none",
-          width: mobile ? "100%" : "auto",
-        }}
-      >
-        <Icon size={18} />
-        {label}
-      </Link>
-    );
-  }
-
-  // ── Dropdown item renderer ─────────────────────────────────────────────────
-
-  function DropdownItem({
-    icon: Icon,
-    label,
-    onClick,
-    danger = false,
-    loading = false,
-  }: {
-    icon: React.ElementType;
-    label: string;
-    onClick: () => void;
-    danger?: boolean;
-    loading?: boolean;
-  }) {
-    const [hovered, setHovered] = useState(false);
-    const color = danger ? "#FF6B6B" : (hovered ? linkHoverColor : linkColor);
-
-    return (
-      <button
-        role="menuitem"
-        onClick={onClick}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        disabled={loading}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.6rem",
-          width: "100%",
-          padding: "0.6rem 0.8rem",
-          borderRadius: 12,
-          fontSize: "0.9rem",
-          fontWeight: 500,
-          color,
-          background: hovered ? linkHoverBg : "transparent",
-          border: "none",
-          cursor: loading ? "not-allowed" : "pointer",
-          transition: "all 0.15s ease",
-          textAlign: "left",
-          opacity: loading ? 0.7 : 1,
-        }}
-      >
-        {loading ? <Loader2 size={16} className="animate-spin" /> : <Icon size={16} />}
-        {loading ? "Logging out…" : label}
-      </button>
-    );
-  }
-
-  // ── Avatar ─────────────────────────────────────────────────────────────────
-
-  function Avatar({ size = 44 }: { size?: number }) {
-    if (user?.avatarUrl) {
-      return (
-        <img
-          src={user.avatarUrl}
-          alt={user.name}
-          width={size}
-          height={size}
-          style={{
-            width: size,
-            height: size,
-            borderRadius: "50%",
-            objectFit: "cover",
-            border: "3px solid rgba(255,255,255,0.7)",
-            boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
-          }}
-        />
-      );
-    }
-    return (
-      <div
-        style={{
-          width: size,
-          height: size,
-          borderRadius: "50%",
-          background: "linear-gradient(135deg,#A8E6CF,#7ecbf0,#C7CEEA)",
-          border: "3px solid rgba(255,255,255,0.7)",
-          boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          color: "#fff",
-          fontWeight: 700,
-          fontSize: size > 36 ? "1.1rem" : "0.9rem",
-          flexShrink: 0,
-        }}
-      >
-        {initial}
-      </div>
-    );
-  }
 
   // ── Dropdown panel ─────────────────────────────────────────────────────────
 
@@ -332,7 +348,7 @@ export default function Navbar({ user }: NavbarProps) {
         {/* ── Section B: Nav links (desktop) ──────────────────────────────── */}
         <div className="hidden md:flex items-center gap-1" onMouseLeave={() => setDesktopNavHovered(false)}>
           {NAV_LINKS.map((l) => (
-            <NavLink key={l.href} {...l} onHoverChange={setDesktopNavHovered} />
+            <NavLink key={l.href} {...l} onHoverChange={setDesktopNavHovered} pathname={pathname} colors={linkColors} />
           ))}
         </div>
 
@@ -409,7 +425,7 @@ export default function Navbar({ user }: NavbarProps) {
                 aria-haspopup="true"
                 aria-expanded={dropdownOpen}
               >
-                <Avatar />
+                <Avatar user={user} />
               </button>
 
               {dropdownOpen && (
@@ -443,11 +459,13 @@ export default function Navbar({ user }: NavbarProps) {
                   <div style={{ height: 1, background: dividerClr, margin: "0 0.4rem 0.4rem" }} />
 
                   <DropdownItem
+                    colors={linkColors}
                     icon={User}
                     label="My Profile"
                     onClick={() => { setDropdownOpen(false); router.push("/dashboard/profile"); }}
                   />
                   <DropdownItem
+                    colors={linkColors}
                     icon={Settings}
                     label="Settings"
                     onClick={() => { setDropdownOpen(false); router.push("/dashboard/settings"); }}
@@ -456,6 +474,7 @@ export default function Navbar({ user }: NavbarProps) {
                   <div style={{ height: 1, background: dividerClr, margin: "0.4rem" }} />
 
                   <DropdownItem
+                    colors={linkColors}
                     icon={LogOut}
                     label="Logout"
                     danger
@@ -556,7 +575,7 @@ export default function Navbar({ user }: NavbarProps) {
 
             {/* Nav links */}
             {NAV_LINKS.map((l) => (
-              <NavLink key={l.href} {...l} mobile onClick={() => setMobileOpen(false)} />
+              <NavLink key={l.href} {...l} mobile onClick={() => setMobileOpen(false)} pathname={pathname} colors={linkColors} />
             ))}
 
             <div style={{ height: 1, background: dividerClr, margin: "1rem 0" }} />
@@ -582,7 +601,7 @@ export default function Navbar({ user }: NavbarProps) {
             <div style={{ height: 1, background: dividerClr, margin: "0.5rem 0" }} />
             {user && (
               <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", padding: "0.6rem 0.5rem" }}>
-                <Avatar size={38} />
+                <Avatar user={user} size={38} />
                 <div>
                   <p style={{ fontWeight: 600, fontSize: "0.9rem", color: textPrimary, margin: 0 }}>{user.name}</p>
                   <p style={{ fontSize: "0.75rem", color: textMuted, margin: 0 }}>{user.email}</p>

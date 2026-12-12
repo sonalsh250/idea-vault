@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The auth gatekeeper (middleware.ts): who may open /dashboard, silent refresh,
+ * The auth gatekeeper (proxy.ts, formerly middleware.ts): who may open /dashboard, silent refresh,
  * and keeping logged-in users away from /login and /signup.
  */
 import { SignJWT } from "jose";
@@ -8,7 +8,7 @@ import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { config, middleware } from "@/middleware";
+import { config, proxy } from "@/proxy";
 
 const secret = new TextEncoder().encode(process.env.JWT_SECRET);
 
@@ -41,14 +41,14 @@ function backendRefresh(response: Response | Error) {
 describe("protected pages (/dashboard)", () => {
   it("lets a user with a valid access token through without calling the backend", async () => {
     const fetchMock = backendRefresh(new Error("should not be called"));
-    const res = await middleware(request("/dashboard", { access_token: await token() }));
+    const res = await proxy(request("/dashboard", { access_token: await token() }));
     expect(passesThrough(res)).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("sends a logged-out visitor to /login and remembers where they were going", async () => {
     const fetchMock = backendRefresh(new Error("should not be called"));
-    const res = await middleware(request("/dashboard/ideas/42"));
+    const res = await proxy(request("/dashboard/ideas/42"));
     expect(res.status).toBe(307);
     const target = redirectTarget(res)!;
     expect(target.pathname).toBe("/login");
@@ -58,7 +58,7 @@ describe("protected pages (/dashboard)", () => {
 
   it("silently refreshes an expired session and sets a fresh httpOnly cookie", async () => {
     const fetchMock = backendRefresh(Response.json({ access_token: "new-access-token" }));
-    const res = await middleware(
+    const res = await proxy(
       request("/dashboard", { access_token: await token({ expiresIn: "-1m" }), refresh_token: "r-123" }),
     );
     expect(passesThrough(res)).toBe(true);
@@ -76,20 +76,20 @@ describe("protected pages (/dashboard)", () => {
 
   it("redirects to /login when the refresh token is rejected", async () => {
     backendRefresh(new Response(null, { status: 401 }));
-    const res = await middleware(request("/dashboard", { refresh_token: "revoked" }));
+    const res = await proxy(request("/dashboard", { refresh_token: "revoked" }));
     expect(redirectTarget(res)?.pathname).toBe("/login");
   });
 
   it("redirects to /login instead of crashing when the backend is unreachable (cold start)", async () => {
     backendRefresh(new TypeError("fetch failed"));
-    const res = await middleware(request("/dashboard", { refresh_token: "r-123" }));
+    const res = await proxy(request("/dashboard", { refresh_token: "r-123" }));
     expect(redirectTarget(res)?.pathname).toBe("/login");
   });
 
   it("treats a token signed with another secret as invalid", async () => {
     const fetchMock = backendRefresh(new Response(null, { status: 401 }));
     const forged = await token({ key: new TextEncoder().encode("attacker-secret") });
-    const res = await middleware(request("/dashboard", { access_token: forged, refresh_token: "r" }));
+    const res = await proxy(request("/dashboard", { access_token: forged, refresh_token: "r" }));
     expect(redirectTarget(res)?.pathname).toBe("/login");
     expect(fetchMock).toHaveBeenCalledOnce(); // fell back to refresh, which failed
   });
@@ -98,25 +98,25 @@ describe("protected pages (/dashboard)", () => {
     const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const unsigned = `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: "admin", exp: 9999999999 })}.`;
     backendRefresh(new Response(null, { status: 401 }));
-    const res = await middleware(request("/dashboard", { access_token: unsigned }));
+    const res = await proxy(request("/dashboard", { access_token: unsigned }));
     expect(redirectTarget(res)?.pathname).toBe("/login");
   });
 });
 
 describe("auth pages (/login, /signup)", () => {
   it.each(["/login", "/signup"])("redirects an already logged-in user from %s to /dashboard", async (path) => {
-    const res = await middleware(request(path, { access_token: await token() }));
+    const res = await proxy(request(path, { access_token: await token() }));
     const target = redirectTarget(res)!;
     expect(target.pathname).toBe("/dashboard");
     expect(target.search).toBe("");
   });
 
   it.each(["/login", "/signup"])("shows %s to logged-out visitors", async (path) => {
-    expect(passesThrough(await middleware(request(path)))).toBe(true);
+    expect(passesThrough(await proxy(request(path)))).toBe(true);
   });
 });
 
-describe("where the middleware runs", () => {
+describe("where the proxy runs", () => {
   it.each([
     ["/dashboard", true],
     ["/dashboard/ideas/42", true],

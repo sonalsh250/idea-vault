@@ -63,6 +63,7 @@ api.interceptors.response.use(
       resolveQueue(false);
       // Both tokens are dead — force the user back to login
       if (typeof window !== "undefined") {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- runs outside React (no router); a full reload also drops all stale client state
         window.location.href = "/login?error=session_expired";
       }
       return Promise.reject(error);

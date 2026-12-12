@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
-import { Moon, Sun, Monitor } from "lucide-react";
+import { useMounted } from "@/lib/use-mounted";
+import { Moon, Sun } from "lucide-react";
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const mounted = useMounted();
   const isDark = mounted && theme === "dark";
 
   const bg     = isDark ? "rgba(16,22,38,0.85)"     : "rgba(255,255,255,0.72)";

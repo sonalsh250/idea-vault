@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useMounted } from "@/lib/use-mounted";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
@@ -45,8 +46,7 @@ function formatMemberSince(iso: string) {
 export default function ProfilePage() {
   const router = useRouter();
   const { theme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const mounted = useMounted();
   const isDark = mounted && theme === "dark";
 
   const fileRef = useRef<HTMLInputElement>(null);

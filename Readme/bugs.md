@@ -17,6 +17,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-007 | Another website can secretly sign a visitor into a different account | Medium | 🟢 Fixed |
 | BUG-008 | Known security vulnerabilities in shipped dependencies | High | 🟢 Fixed |
 | BUG-009 | Frontend build fails if Google Fonts can't be reached | Medium | 🟢 Fixed |
+| BUG-010 | Switching collections quickly can show the wrong collection's ideas | Low | 🟢 Fixed |
 
 ---
 
@@ -349,7 +350,8 @@ same weakness). The check does two things:
 
 The app's own login form and Google sign-in already send JSON from the same site, so they keep
 working. Nothing in the app actually uses `POST /api/auth/session` (only logout uses `DELETE`); it is
-guarded now and could be removed later.
+guarded now and could be removed later. *(Update 2026-12-12: removed. The route now only offers
+`DELETE`, which clears cookies; a test fails if a cookie-setting method comes back.)*
 
 **Tested so far** (route level, plus the old-code check)
 | Check | Before | After |
@@ -493,6 +495,49 @@ browsers don't either.
 
 **Guarding test:** `frontend/tests/lib/fonts.test.ts`. It fails if any source file uses
 `next/font/google` again, or if a font file named in `app/fonts.ts` goes missing.
+
+---
+
+## BUG-010 — Switching collections quickly can show the wrong collection's ideas
+- **Severity:** Low
+- **Status:** 🟢 Fixed 2026-12-12 (found and fixed while clearing the React lint warnings, which were approved)
+- **Found:** 2026-12-12, housekeeping (the `set-state-in-effect` lint rule pointed at the code; a new test proved it)
+- **Where:** `frontend/components/DashboardClient.tsx`
+
+**What happens**
+On the dashboard, each click on a collection starts a request for that collection's ideas. If you
+click a second collection before the first request answers, and the first answer arrives *last*,
+the page shows the first collection's ideas under the second collection's name. There was also a
+smaller annoyance: on first load the page flashed a loading skeleton, even though the server had
+already sent the ideas.
+
+**Why**
+Every answer was written to the screen when it arrived, whether it was still the one you asked
+for or not. The loading flag was also switched on at every first load.
+
+**Who is affected**
+Anyone on a slow connection who switches collections quickly. Nothing is lost or changed; it only
+shows the wrong list until the next click or refresh.
+
+**How it was found**
+The newer React lint rule flagged the data loading in this component. A test that sends the
+answers in the "wrong" order confirmed the bug on the old code.
+
+**Fix**
+The loading code now follows React's standard pattern for fetching data. Each request remembers
+whether it is still the current one, and an answer that arrives after you have moved on is
+ignored. The loading skeleton appears only when you actually switch collection; the first load
+shows the server's ideas straight away.
+
+**Tested end to end**
+
+| Check | Before | After |
+|---|---|---|
+| Test: older answer arrives after the newer one | ❌ stale ideas shown | ✅ ignored, the right collection stays |
+| Test: server-sent ideas visible before any request answers | ❌ skeleton shown | ✅ ideas shown |
+| E2E journey 2 (create → edit → tasks → delete on the dashboard) | passes | passes |
+
+**Guarding test:** `frontend/tests/components/dashboard.test.tsx`
 
 ---
 
