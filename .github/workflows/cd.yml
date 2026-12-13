@@ -1,0 +1,112 @@
+# Post-deploy smoke test. Deploying itself is Render's job: both services use
+# Auto-Deploy "After CI Checks Pass", so red code on main never deploys.
+#
+# Once CI passes on a main commit, this workflow:
+#   1. waits until each Render service reports that commit on its health endpoint
+#      (or confirms Render skipped it because nothing in its folder changed);
+#   2. checks the live backend and frontend respond;
+#   3. runs the read-only Playwright @smoke tests against the live site.
+# Any failure turns the run red and GitHub emails a notification.
+#
+# Needs two repository variables (Settings → Secrets and variables → Actions →
+# Variables): BACKEND_URL and FRONTEND_URL, the public https addresses without a
+# trailing slash. No secrets are used, and nothing here writes data.
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: # re-check the live site by hand
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd
+  cancel-in-progress: true # only the newest main commit matters
+
+jobs:
+  smoke:
+    name: Post-deploy smoke
+    # Only after a green CI run on a push to main (not on a PR's CI run).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      BACKEND_URL: ${{ vars.BACKEND_URL }}
+      FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+    steps:
+      - name: Check configuration
+        run: |
+          if [[ -z $BACKEND_URL || -z $FRONTEND_URL ]]; then
+            echo "::error::Set the BACKEND_URL and FRONTEND_URL repository variables."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0 # the wait script compares the live commit with this one
+
+      # Free Render builds take several minutes; both run in parallel on Render.
+      - name: Wait for the backend deploy
+        run: .github/scripts/wait-for-deploy.sh "$BACKEND_URL/health" backend "$SHA"
+
+      - name: Wait for the frontend deploy
+        run: .github/scripts/wait-for-deploy.sh "$FRONTEND_URL/api/health" frontend "$SHA"
+
+      - name: Live endpoints respond
+        run: |
+          set -euo pipefail
+          check() {
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 90 --retry 3 --retry-all-errors "$1")
+            echo "$1 → $code"
+            [[ $code == 200 ]]
+          }
+          curl -fsS --max-time 90 "$BACKEND_URL/health" | jq -e '.status == "ok"'
+          check "$FRONTEND_URL/"
+          check "$FRONTEND_URL/login"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Playwright
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      # With E2E_BASE_URL set, only the read-only @smoke tests run; the journeys
+      # skip themselves so they can never create data on the live site.
+      - name: Smoke tests against the live site
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: ${{ env.FRONTEND_URL }}
+        run: npm run test:smoke
+
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-failure
+          path: frontend/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Post-deploy smoke: ${{ job.status }}"
+            echo "Commit: \`$SHA\`"
+            echo "Backend: $BACKEND_URL · Frontend: $FRONTEND_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

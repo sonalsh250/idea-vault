@@ -52,7 +52,7 @@ if settings.SENTRY_DSN:
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
         environment=settings.SENTRY_ENVIRONMENT,
-        release=settings.SENTRY_RELEASE or None,
+        release=settings.sentry_release,
         # Performance tracing (enables frontend→backend distributed traces).
         traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
         # Never ship request bodies, cookies, or user PII to Sentry.
@@ -125,7 +125,11 @@ app.include_router(collections.router, prefix="/api")
 
 @app.get("/health", tags=["health"])
 async def health_check():
-    return {"status": "ok", "version": settings.APP_VERSION}
+    return {
+        "status": "ok",
+        "version": settings.APP_VERSION,
+        "commit": settings.RENDER_GIT_COMMIT or "unknown",
+    }
 
 
 # Temporary endpoint to confirm errors reach Sentry. Only mounted in DEBUG mode

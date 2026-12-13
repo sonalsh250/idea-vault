@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     SENTRY_ENVIRONMENT: str = "development"
     SENTRY_TRACES_SAMPLE_RATE: float = 0.1
     SENTRY_RELEASE: str = ""
+    # Set by Render on every deploy (the Git commit being run). Reported by
+    # /health so the post-deploy smoke job can tell the new build is live, and
+    # used as the Sentry release when SENTRY_RELEASE is not set by hand.
+    RENDER_GIT_COMMIT: str = ""
 
     # Langfuse — LLM observability (traces + user feedback). Inert unless BOTH
     # keys are set. Both live server-side; nothing Langfuse-related is exposed to
@@ -56,6 +60,10 @@ class Settings(BaseSettings):
     # NoDecode stops pydantic-settings from JSON-decoding the env value itself
     # (which crashed startup on the comma form); the validator below parses both.
     ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    @property
+    def sentry_release(self) -> str | None:
+        return self.SENTRY_RELEASE or self.RENDER_GIT_COMMIT or None
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
