@@ -351,7 +351,7 @@ checklists.
 ### 8.4 Rollback (charter: "each release has a rollback path")
 | Failure | Rollback |
 |---|---|
-| Bad code deploy | `git revert <merge-commit>` on `main` → pipeline redeploys previous behaviour. Also: redeploy the previous successful build from the Render dashboard (confirm the option exists on the free plan). |
+| Bad code deploy | **Normal route (rehearsed, ~7 min):** `git revert -m 1 <merge-commit>` on the branch → PR → merge; CI + `cd.yml` redeploy the previous behaviour and smoke-test it. **Emergency route (outage only):** redeploy the previous build from the Render dashboard; faster, but skips CI and leaves `main` out of step with what runs, so follow it with the revert PR. |
 | Bad env var | Revert the variable in Render; env changes are documented against `.env.example`. |
 | Provider/model retired | Env-only fix (`LLM_*_MODEL_*` are already env-overridable except the OpenRouter tier map — see R-2). |
 | Bad data/schema change | **Not covered** — see R-3. |
@@ -425,10 +425,21 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 
 ### Phase 6 — CD, smoke, rollback
 - [x] Choose trigger (D-2): **deploy hooks called from `cd.yml`** (Render Auto-Deploy Off). Both services re-linked to `sonalsh250/idea-vault` first (they still pointed at the repo's old name, so merges had stopped deploying). "After CI Checks Pass" was tried first and failed; see D-2.
-- [ ] Post-deploy smoke job (§8.1) — `cd.yml` written; proven only once it runs after a real merge
+- [x] Post-deploy smoke job (§8.1) — proven on real merges: deploy both services, deploy one, skip both, and red when a deploy never goes live
 - [x] `SENTRY_RELEASE` from the commit SHA: the backend falls back to `RENDER_GIT_COMMIT` (set by Render on every deploy); the Sentry Node SDK reads the same variable on the frontend server
-- [ ] **Rehearse a rollback** once and record the time it took here
-- **Exit:** merge to `main` → deploys → smoke passes, with no dashboard visit; rollback rehearsed.
+- [x] **Rehearse a rollback** once and record the time it took here — done 2026-12-13, **about 7 minutes** from decision to the old version serving users:
+
+  | Step (UTC) | Time | Elapsed |
+  |---|---|---|
+  | Released "bad" `0.1.1` (merge `752e5fd`), live through CD | — | — |
+  | Decided to roll back | 06:53:40 | 0:00 |
+  | Revert committed and pushed (`89390b3`) | 06:53:47 | 0:07 |
+  | PR merged after its CI went green (`f6679c5`) | 06:57:16 | 3:36 |
+  | Live backend `/health` back on `0.1.0` | 07:00:54 (±15 s polling) | ~7:14 |
+  | CD run green (smoke passed on the rolled-back site) | run took 1 min 44 s | — |
+
+  Most of the time is CI running twice (on the PR, then on `main`); the Render build itself took about a minute. Exact CD finish time not recorded (GitHub API rate limit hit while polling).
+- **Exit:** ✅ merge to `main` → deploys → smoke passes, with no dashboard visit; rollback rehearsed. **Phase 6 complete (2026-12-13).**
 - **How the smoke job knows a deploy is live:** Render does not report deploys back to GitHub, so both services now say which commit they run: backend `GET /health` and frontend `GET /api/health` return `"commit"` (from `RENDER_GIT_COMMIT`, or `"unknown"` locally). `cd.yml` runs after CI passes on a push to `main`. For each service, `.github/scripts/needs-deploy.sh` compares the running commit with the merged one; if the service's folder changed (or the running commit can't be proven), the workflow calls that service's deploy hook with `&ref=<sha>` so Render builds exactly that commit. It then waits until each service reports the commit (`.github/scripts/wait-for-deploy.sh`, 25 min limit for slow free-tier builds), checks `/health`, `/` and `/login`, and runs the read-only `@smoke` Playwright tests against the live site. It refuses to deploy a commit that is no longer the newest on `main`, so re-running an old run can never roll the site back by accident.
 - **Needs:** repository variables `BACKEND_URL` and `FRONTEND_URL` (public addresses), and repository secrets `RENDER_DEPLOY_HOOK_BACKEND` and `RENDER_DEPLOY_HOOK_FRONTEND` (anyone holding a hook URL can trigger a deploy).
 
@@ -524,6 +535,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-13 | 6 | **Phase 6 complete**: skip path + rollback rehearsal | Merge `94e4351`: CD skipped both deploys and went green in 44 s. Rehearsal: released `0.1.1`, then reverted it through the normal PR path; live back on `0.1.0` about **7 min** after deciding to roll back, CD green. Emergency route (Render dashboard redeploy) documented in §8.4. Files uncommitted. |
 | 2026-12-13 | 6 | Backend deployed by the pipeline | Merge `20b9b08`: CD deployed only the backend (frontend skipped as unchanged); backend came up with the BUG-011 fix in ~1 min. The run then went red on **my own check**: `/` answers 307 (redirect to `/dashboard` → `/login`), and the check expected 200 without following redirects. Fixed to follow redirects and require 200 on the final page; verified against the live site, and a missing page still fails. Files uncommitted. |
 | 2026-12-13 | 6 | First real deploy; fixed BUG-011 (owner-approved) | Deploy hooks worked: the frontend deployed `eccde0e` and passed `@smoke` live. The backend crashed on start: Sentry 3.0 removed `send_default_pii` and the open `>=2.0.0` range let 3.1.0 in (**BUG-011**). Render kept the old backend running, so no outage. Fixed: `data_collection` with every private category off, `sentry-sdk>=3.1,<4`, Sentry start-up test with a fake DSN (fails on the old code). Backend **265 passed**; image built from scratch starts Sentry. New risk R-10 (open-ended versions). Files uncommitted. |
 | 2026-12-13 | 6 | Switched to deploy hooks | First merge after Phase 6 (`f8863c6`) did not deploy: Render's "After CI Checks Pass" waited on the smoke job, which waited on Render. `cd.yml` now triggers deploys itself through deploy hooks, only for services whose folder changed, pinned to the merged commit, never older than `main`. `needs-deploy.sh` checked in 8 cases and the deploy step against a fake hook server. Files uncommitted. |
