@@ -1,16 +1,21 @@
-# Post-deploy smoke test. Deploying itself is Render's job: both services use
-# Auto-Deploy "After CI Checks Pass", so red code on main never deploys.
+# Deploy + post-deploy smoke test. Runs only after CI passes on a main commit,
+# so red code never deploys.
 #
-# Once CI passes on a main commit, this workflow:
-#   1. waits until each Render service reports that commit on its health endpoint
-#      (or confirms Render skipped it because nothing in its folder changed);
-#   2. checks the live backend and frontend respond;
-#   3. runs the read-only Playwright @smoke tests against the live site.
+#   1. For each Render service, deploy that exact commit through its deploy hook,
+#      but only if its folder changed since the commit it runs now.
+#   2. Wait until each service reports the commit on its health endpoint.
+#   3. Check the live backend and frontend respond.
+#   4. Run the read-only Playwright @smoke tests against the live site.
 # Any failure turns the run red and GitHub emails a notification.
 #
-# Needs two repository variables (Settings → Secrets and variables → Actions →
-# Variables): BACKEND_URL and FRONTEND_URL, the public https addresses without a
-# trailing slash. No secrets are used, and nothing here writes data.
+# Why deploy hooks and not Render's "After CI Checks Pass": Render waits for every
+# check on the commit, and this workflow's own job is one of them, while this job
+# waits for the deploy. Each waited for the other, so nothing deployed.
+#
+# Needs (Settings → Secrets and variables → Actions):
+#   Variables: BACKEND_URL, FRONTEND_URL (public https addresses, no trailing slash)
+#   Secrets:   RENDER_DEPLOY_HOOK_BACKEND, RENDER_DEPLOY_HOOK_FRONTEND
+#              (anyone holding one can trigger a deploy). Nothing here writes data.
 name: CD
 
 on:
@@ -29,7 +34,7 @@ concurrency:
 
 jobs:
   smoke:
-    name: Post-deploy smoke
+    name: Deploy + smoke
     # Only after a green CI run on a push to main (not on a PR's CI run).
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -41,20 +46,48 @@ jobs:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       BACKEND_URL: ${{ vars.BACKEND_URL }}
       FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+      HOOK_BACKEND: ${{ secrets.RENDER_DEPLOY_HOOK_BACKEND }}
+      HOOK_FRONTEND: ${{ secrets.RENDER_DEPLOY_HOOK_FRONTEND }}
     steps:
       - name: Check configuration
         run: |
-          if [[ -z $BACKEND_URL || -z $FRONTEND_URL ]]; then
-            echo "::error::Set the BACKEND_URL and FRONTEND_URL repository variables."
-            exit 1
-          fi
+          missing=0
+          for v in BACKEND_URL FRONTEND_URL HOOK_BACKEND HOOK_FRONTEND; do
+            if [[ -z ${!v} ]]; then echo "::error::$v is not set (see the top of cd.yml)"; missing=1; fi
+          done
+          exit $missing
 
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.SHA }}
-          fetch-depth: 0 # the wait script compares the live commit with this one
+          fetch-depth: 0 # the scripts compare the live commit with this one
 
-      # Free Render builds take several minutes; both run in parallel on Render.
+      # Never deploy an older commit over a newer one (e.g. re-running an old run).
+      # Rolling back is done with `git revert` on main, which makes a new commit.
+      - name: Only deploy the newest main commit
+        run: |
+          git fetch --quiet origin main
+          if [[ $(git rev-parse origin/main) != "$SHA" ]]; then
+            echo "::error::$SHA is no longer the newest commit on main; not deploying it."
+            exit 1
+          fi
+
+      - name: Deploy changed services
+        run: |
+          set -euo pipefail
+          deploy() { # <name> <health-url> <dir> <hook>
+            if [[ $(.github/scripts/needs-deploy.sh "$2" "$3" "$SHA") == true ]]; then
+              # The hook URL already has ?key=…; ref pins the exact commit.
+              curl -fsS -X POST --max-time 60 "$4&ref=$SHA" > /dev/null
+              echo "Deploy of $1 started for $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$1 already has this code; no deploy" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          deploy backend  "$BACKEND_URL/health"      backend  "$HOOK_BACKEND"
+          deploy frontend "$FRONTEND_URL/api/health" frontend "$HOOK_FRONTEND"
+
+      # Free Render builds take several minutes; both build in parallel on Render.
       - name: Wait for the backend deploy
         run: .github/scripts/wait-for-deploy.sh "$BACKEND_URL/health" backend "$SHA"
 
