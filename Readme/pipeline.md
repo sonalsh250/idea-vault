@@ -224,6 +224,23 @@ Unit tests cannot judge that, so it gets an evaluation harness.
   blocks a deploy (free-tier flakiness).
 - **Output:** a Markdown summary in the workflow run (accuracy, confusion list, misrouted queries).
 
+**Shared eval setup, one suite per AI feature (decision D-8).** Phase 7 builds the eval *setup*
+once; every AI feature (today's and every future one, such as new agents) plugs into it with its own
+suite. Rule: **no AI feature ships without its own eval suite** — each new AI feature gets its own
+"Phase 7".
+
+| Built once (shared) | Added per AI feature |
+|---|---|
+| Runner: load cases → call the feature → score → compare with the saved baseline → fail CI on a drop | Golden dataset (inputs + expected outcomes), small and grown from real failures |
+| Deterministic mode (every PR, no network, fakes) and live mode (scheduled, real models, non-blocking) | Scorers that fit the feature, e.g. retrieval hit-rate (RAG), correct edit/tool (agents), refusal (guardrails), rubric judged by an LLM where needed |
+| Baseline storage + Markdown report in the workflow run | Its baseline numbers and its CI threshold |
+| Cost / latency capture per case (from Langfuse or timing) | — |
+
+Adding a feature must never require changing the runner or the workflows; if it does, the shared
+part is fixed first. Existing AI features to cover in Phase 7, in a suggested order: intent
+classifier + guardrails → query rewriter → RAG retrieval and answers → history summarizer → agent
+proposals.
+
 ---
 
 ## 6. Frontend test plan
@@ -315,7 +332,7 @@ Preference: option 1 if available on free, else option 2. Both satisfy "never de
 **Post-deploy smoke test (charter: mandatory).** A job in `cd.yml` that, with generous timeout and
 retry/backoff (Render cold start and build time are minutes, not seconds):
 1. waits for backend `GET /health` → `200` and expected JSON;
-2. checks frontend `/` and `/login` → `200`;
+2. checks frontend `/` (following its redirect to `/login`) and `/login` → `200`;
 3. runs the read-only Playwright subset against production (login page renders, no console errors);
 4. fails the run (→ GitHub notification) if any step fails.
 
@@ -416,6 +433,8 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 - **Needs:** repository variables `BACKEND_URL` and `FRONTEND_URL` (public addresses), and repository secrets `RENDER_DEPLOY_HOOK_BACKEND` and `RENDER_DEPLOY_HOOK_FRONTEND` (anyone holding a hook URL can trigger a deploy).
 
 ### Phase 7 — AI evals & provider canary
+- [ ] Shared eval setup (runner, deterministic + live modes, baselines, report) — built once, see §5.5 and D-8
+- [ ] One eval suite per existing AI feature, in the §5.5 order (intent + guardrails first)
 - [ ] Golden dataset v1 + deterministic eval in CI
 - [ ] `evals.yml`: scheduled live eval + provider canary (needs repo secrets)
 - **Exit:** first live baseline recorded; canary proven to go red when a model ID is made invalid.
@@ -457,6 +476,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 | D-3 | Render services use Dockerfile or native runtime? | **Docker** — the backend service shows a "Docker" badge on the free plan (Render dashboard, 2026-12-11). So the CI `docker` job builds the exact artifact Render builds. Frontend service not yet checked. | ✅ backend confirmed |
 | D-6 | Which GitHub repo is canonical? | **`sonalsh250/idea-vault`** (owner-confirmed; previously `ml-guppy-lab/idea-vault`). CI workflows and branch protection live here. The Render backend page still showed `ml-guppy-lab/idea-vault` on 2026-12-11, so confirm Render is re-linked to `sonalsh250/idea-vault` before Phase 6. | ✅ decided · ⏳ verify Render link |
 | D-7 | Observed Render facts | All 30 past deploys have trigger **"Manual"** (auto-deploy is off); deploys take ~1–4 min; the free plan shows a **Rollback** button on earlier deploys, so one-click rollback exists (§8.4). | ✅ |
+| D-8 | How are AI features evaluated, now and as more are added? | **One shared eval setup, one suite per AI feature.** Phase 7 builds the runner, modes, baselines and report once; each AI feature (existing ones first, then every new agent or AI feature) adds only its own golden dataset, scorers and baseline. No AI feature ships without its suite. Details in §5.5. | ✅ decided 2026-12-13 (owner) |
 | D-4 | Is `dev` kept as an integration branch? | Yes (per README); CI runs on both `dev` and `main` | ✅ assumed |
 
 ---
@@ -504,6 +524,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-13 | 6 | Backend deployed by the pipeline | Merge `20b9b08`: CD deployed only the backend (frontend skipped as unchanged); backend came up with the BUG-011 fix in ~1 min. The run then went red on **my own check**: `/` answers 307 (redirect to `/dashboard` → `/login`), and the check expected 200 without following redirects. Fixed to follow redirects and require 200 on the final page; verified against the live site, and a missing page still fails. Files uncommitted. |
 | 2026-12-13 | 6 | First real deploy; fixed BUG-011 (owner-approved) | Deploy hooks worked: the frontend deployed `eccde0e` and passed `@smoke` live. The backend crashed on start: Sentry 3.0 removed `send_default_pii` and the open `>=2.0.0` range let 3.1.0 in (**BUG-011**). Render kept the old backend running, so no outage. Fixed: `data_collection` with every private category off, `sentry-sdk>=3.1,<4`, Sentry start-up test with a fake DSN (fails on the old code). Backend **265 passed**; image built from scratch starts Sentry. New risk R-10 (open-ended versions). Files uncommitted. |
 | 2026-12-13 | 6 | Switched to deploy hooks | First merge after Phase 6 (`f8863c6`) did not deploy: Render's "After CI Checks Pass" waited on the smoke job, which waited on Render. `cd.yml` now triggers deploys itself through deploy hooks, only for services whose folder changed, pinned to the merged commit, never older than `main`. `needs-deploy.sh` checked in 8 cases and the deploy step against a fake hook server. Files uncommitted. |
 | 2026-12-13 | 6 | Deploy gate + post-deploy smoke | Render re-linked to `sonalsh250/idea-vault` (the live site was 28 commits behind) and gated on CI. `/health` and new `/api/health` report the running commit; Sentry release falls back to it. `cd.yml` + `wait-for-deploy.sh` (6 cases checked against a local fake). Backend **261 passed**, frontend **98 passed**; `@smoke` passes against the live site. Not yet proven after a real merge. Files uncommitted. |
