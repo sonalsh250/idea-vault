@@ -544,7 +544,7 @@ shows the server's ideas straight away.
 
 ## BUG-011 — Backend crashes on start in production after Sentry's 3.0 release
 - **Severity:** High
-- **Status:** 🟢 Fixed 2026-12-13 (code; live once the fix is deployed)
+- **Status:** 🟢 Fixed 2026-12-13 (live)
 - **Found:** 2026-12-13, first automatic deploy from `cd.yml` (Phase 6)
 - **Where:** `backend/app/main.py` (`sentry_sdk.init(...)`), `backend/requirements.txt` (`sentry-sdk[fastapi]>=2.0.0`)
 
@@ -588,7 +588,7 @@ in the backend image: `sentry_sdk.init(dsn=…, send_default_pii=False)` raises 
 | New test, fixed code (Sentry 3.1.0) | — | ✅ 4 passed |
 | Backend image built from scratch, server started with a Sentry DSN (like Render) | ❌ crashed on start (Render deploy log) | ✅ "Sentry initialised (environment=production)", start-up continues |
 | Full backend suite | 261 passed | ✅ 265 passed |
-| Live deploy through `cd.yml` | ❌ deploy failed, old version kept | to confirm after merge |
+| Live deploy through `cd.yml` | ❌ deploy failed, old version kept | ✅ deployed by itself; live `/health` reports `20b9b08` |
 
 **Lesson:** an open-ended version range (`>=2.0.0`) let a new major release reach production
 without any pull request. Every dependency that runs at start-up now needs either an upper limit or

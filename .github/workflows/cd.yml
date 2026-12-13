@@ -97,10 +97,13 @@ jobs:
       - name: Live endpoints respond
         run: |
           set -euo pipefail
+          # Follows redirects: "/" sends a logged-out visitor to /dashboard and
+          # then to /login, so only the page it finally lands on must be 200.
           check() {
-            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 90 --retry 3 --retry-all-errors "$1")
-            echo "$1 → $code"
-            [[ $code == 200 ]]
+            result=$(curl -sS -L -o /dev/null -w '%{http_code} %{url_effective}' \
+              --max-time 90 --retry 3 --retry-all-errors "$1")
+            echo "$1 → $result"
+            [[ ${result%% *} == 200 ]]
           }
           curl -fsS --max-time 90 "$BACKEND_URL/health" | jq -e '.status == "ok"'
           check "$FRONTEND_URL/"
