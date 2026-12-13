@@ -340,7 +340,7 @@ checklists.
 | Bad data/schema change | **Not covered** — see R-3. |
 
 ### 8.5 Observability tie-in
-Sentry `SENTRY_RELEASE` is set to the commit SHA by the deploy so every issue is attributable to a release (the setting already exists in `config.py`). Optional, low effort; included because it makes rollback decisions faster.
+Sentry release is the commit SHA (`RENDER_GIT_COMMIT`, unless `SENTRY_RELEASE` is set) so every issue is attributable to a release (the setting already exists in `config.py`). Optional, low effort; included because it makes rollback decisions faster.
 
 ---
 
@@ -407,11 +407,13 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
   - Next.js 16.5 added a lint rule (`no-location-assign-relative-destination`) that flags 3 deliberate full-page redirects (two to the backend's Google sign-in, one outside React). Each now has an inline comment giving the reason. Accepted warnings left: 9 × `<img>` instead of `next/image` (user uploads and avatars from external hosts; a performance change, not a fix) and 2 informational notes about react-hook-form.
 
 ### Phase 6 — CD, smoke, rollback
-- [ ] Choose trigger (D-2); wire deploy after green CI
-- [ ] Post-deploy smoke job (§8.1)
-- [ ] Set `SENTRY_RELEASE` from commit SHA
+- [x] Choose trigger (D-2): both Render services on Auto-Deploy **"After CI Checks Pass"**; both re-linked to `sonalsh250/idea-vault` (they still pointed at the repo's old name, so merges had stopped deploying)
+- [ ] Post-deploy smoke job (§8.1) — `cd.yml` written; proven only once it runs after a real merge
+- [x] `SENTRY_RELEASE` from the commit SHA: the backend falls back to `RENDER_GIT_COMMIT` (set by Render on every deploy); the Sentry Node SDK reads the same variable on the frontend server
 - [ ] **Rehearse a rollback** once and record the time it took here
 - **Exit:** merge to `main` → deploys → smoke passes, with no dashboard visit; rollback rehearsed.
+- **How the smoke job knows a deploy is live:** Render does not report deploys back to GitHub, so both services now say which commit they run: backend `GET /health` and frontend `GET /api/health` return `"commit"` (from `RENDER_GIT_COMMIT`, or `"unknown"` locally). `cd.yml` runs after CI passes on a push to `main`, waits until each service reports the merged commit (`.github/scripts/wait-for-deploy.sh`, 25 min limit for slow free-tier builds), then checks `/health`, `/` and `/login`, then runs the read-only `@smoke` Playwright tests against the live site. Render's Root Directory setting skips a service's deploy when nothing in its folder changed; the wait script accepts the older commit in that case instead of waiting forever.
+- **Needs:** repository variables `BACKEND_URL` and `FRONTEND_URL` (public addresses, not secrets).
 
 ### Phase 7 — AI evals & provider canary
 - [ ] Golden dataset v1 + deterministic eval in CI
@@ -451,7 +453,7 @@ Each phase has an exit criterion and is only checked off when it is demonstrably
 | ID | Question | Current assumption | Status |
 |---|---|---|---|
 | D-1 | Repo public? | **Yes** (stated: repo will be made public). Unlocks free branch protection and CodeQL. | ✅ assumed |
-| D-2 | Deploy trigger: Render `checksPass` vs. deploy hooks | **Use "After CI Checks Pass".** Confirmed available on the free plan (backend → Settings → Deploy → Auto-Deploy offers On Commit / After CI Checks Pass / Off). A Deploy Hook also exists as a fallback. Currently set to **Off**. | ✅ confirmed 2026-12-11 |
+| D-2 | Deploy trigger: Render `checksPass` vs. deploy hooks | **Use "After CI Checks Pass".** Confirmed available on the free plan (backend → Settings → Deploy → Auto-Deploy offers On Commit / After CI Checks Pass / Off). A Deploy Hook also exists as a fallback. Set on both services (2026-12-13). | ✅ confirmed 2026-12-11 |
 | D-3 | Render services use Dockerfile or native runtime? | **Docker** — the backend service shows a "Docker" badge on the free plan (Render dashboard, 2026-12-11). So the CI `docker` job builds the exact artifact Render builds. Frontend service not yet checked. | ✅ backend confirmed |
 | D-6 | Which GitHub repo is canonical? | **`sonalsh250/idea-vault`** (owner-confirmed; previously `ml-guppy-lab/idea-vault`). CI workflows and branch protection live here. The Render backend page still showed `ml-guppy-lab/idea-vault` on 2026-12-11, so confirm Render is re-linked to `sonalsh250/idea-vault` before Phase 6. | ✅ decided · ⏳ verify Render link |
 | D-7 | Observed Render facts | All 30 past deploys have trigger **"Manual"** (auto-deploy is off); deploys take ~1–4 min; the free plan shows a **Rollback** button on earlier deploys, so one-click rollback exists (§8.4). | ✅ |
@@ -501,6 +503,7 @@ suite** the moment the bug is fixed, which is the signal to turn them into norma
 
 | Date | Phase | Change | Result / evidence |
 |---|---|---|---|
+| 2026-12-13 | 6 | Deploy gate + post-deploy smoke | Render re-linked to `sonalsh250/idea-vault` (the live site was 28 commits behind) and gated on CI. `/health` and new `/api/health` report the running commit; Sentry release falls back to it. `cd.yml` + `wait-for-deploy.sh` (6 cases checked against a local fake). Backend **261 passed**, frontend **98 passed**; `@smoke` passes against the live site. Not yet proven after a real merge. Files uncommitted. |
 | 2026-12-12 | — | Housekeeping | Node 20 → 24 (Dockerfile, CI, types). `middleware.ts` → `proxy.ts` (Next 16 convention; the deprecation notice is gone). 11 React lint findings fixed and both rules back to *error*; this found and fixed **BUG-010**. Unused `POST /api/auth/session` removed (one less cookie-setting route). Frontend **94 passed**, coverage 36 % → 45 % (floors raised); E2E **6 passed** on Node 24 images. Files uncommitted. |
 | 2026-12-12 | 5 | Fixed BUG-008 and BUG-009 (owner-approved) | BUG-008: python-jose → PyJWT (old tokens still accepted, tested); next-auth removed; shadcn → dev; next 16.5.1, Sentry 10.78, axios 1.22, zod 4.6.7. Audits: backend 3 → 0, frontend 32 → 5 moderate (build-time only); audit job now blocking. BUG-009: fonts bundled via `next/font/local`, build passes with the internet blocked. Backend **256 passed**, frontend **89 passed**, E2E **6 passed** on rebuilt images. Files uncommitted. |
 | 2026-12-12 | 5 | CI, CodeQL, Dependabot, branch protection | All required jobs green in 4 min 8 s. Gate proven with a throwaway broken-test branch (Backend red, then branch deleted). `main` protected by ruleset `protect-main`, verified through the GitHub API. jsdom pinned to 29 for Node 20. **BUG-008** (dependency advisories) logged, open; audit job report-only. |
