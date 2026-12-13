@@ -32,6 +32,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.api import auth, ideas, profile, chat, tasks, agent, collections, ai
 from app.core.config import settings
+from app.core.sentry import init_sentry
 from app.db.postgres import init_db
 from app.db.mongodb import close_mongo_connection, connect_to_mongo
 from app.db.redis import close_redis_connection, connect_to_redis
@@ -42,28 +43,9 @@ from app.models import user, refresh_token  # noqa: F401
 
 
 # ── Sentry error tracking — inert unless SENTRY_DSN is set ─────────────────────
-# Initialised before the app is created so it wraps startup and every request.
-# FastAPI/Starlette integrations are auto-enabled by sentry-sdk. We never send
-# PII (send_default_pii=False) so tokens, cookies, and request bodies stay out.
-if settings.SENTRY_DSN:
-    import sentry_sdk
-    from sentry_sdk.integrations.openai import OpenAIIntegration
-
-    sentry_sdk.init(
-        dsn=settings.SENTRY_DSN,
-        environment=settings.SENTRY_ENVIRONMENT,
-        release=settings.sentry_release,
-        # Performance tracing (enables frontend→backend distributed traces).
-        traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
-        # Never ship request bodies, cookies, or user PII to Sentry.
-        send_default_pii=False,
-        # Cross-provider failover deliberately handles provider errors
-        # (429/404/400) by trying the next endpoint, so Sentry's OpenAI
-        # integration would otherwise report every expected failover attempt as
-        # a separate issue. Disable it — Langfuse owns LLM observability.
-        disabled_integrations=[OpenAIIntegration()],
-    )
-    _app_log.info("Sentry initialised (environment=%s)", settings.SENTRY_ENVIRONMENT)
+# Started before the app is created so it wraps startup and every request.
+# No user details, cookies, request bodies or AI prompts are sent (see app/core/sentry.py).
+init_sentry(settings)
 
 
 @asynccontextmanager

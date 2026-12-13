@@ -18,6 +18,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-008 | Known security vulnerabilities in shipped dependencies | High | 🟢 Fixed |
 | BUG-009 | Frontend build fails if Google Fonts can't be reached | Medium | 🟢 Fixed |
 | BUG-010 | Switching collections quickly can show the wrong collection's ideas | Low | 🟢 Fixed |
+| BUG-011 | Backend crashes on start in production after Sentry's 3.0 release | High | 🟢 Fixed |
 
 ---
 
@@ -538,6 +539,62 @@ shows the server's ideas straight away.
 | E2E journey 2 (create → edit → tasks → delete on the dashboard) | passes | passes |
 
 **Guarding test:** `frontend/tests/components/dashboard.test.tsx`
+
+---
+
+## BUG-011 — Backend crashes on start in production after Sentry's 3.0 release
+- **Severity:** High
+- **Status:** 🟢 Fixed 2026-12-13 (code; live once the fix is deployed)
+- **Found:** 2026-12-13, first automatic deploy from `cd.yml` (Phase 6)
+- **Where:** `backend/app/main.py` (`sentry_sdk.init(...)`), `backend/requirements.txt` (`sentry-sdk[fastapi]>=2.0.0`)
+
+**What happens**
+The new backend build installs fine, then exits on start with
+`TypeError: Unknown option 'send_default_pii'`. Render keeps serving the previous version, so the
+live site stays up, but no backend change can be deployed until this is fixed.
+
+**Why**
+`requirements.txt` allows any Sentry SDK from 2.0 upwards. Sentry 3.0 (released 23 Nov 2026)
+removed the `send_default_pii` option and replaced it with a new `data_collection` option. The
+build picked up 3.1.0, and our start-up code still passes the old option.
+
+**Who is affected**
+Production only, because the crash happens only when `SENTRY_DSN` is set. Local runs, tests and CI
+leave it empty, so Sentry is never started there. That is also why no test caught it.
+
+**How it was found**
+The first real run of the deploy pipeline: Render's deploy log showed the crash. Reproduced locally
+in the backend image: `sentry_sdk.init(dsn=…, send_default_pii=False)` raises the same error on
+3.1.0.
+
+**Fix**
+1. Sentry start-up moved into its own small file, `backend/app/core/sentry.py`, and switched to
+   Sentry 3.x's `data_collection` option. One catch: in 3.x, anything left out of that option **is**
+   collected, including request bodies and AI prompts. So every private category is switched off
+   by name: no user details, no cookies, no request or response bodies, and no AI prompts or
+   answers (they contain users' ideas). Headers and web-address parameters keep Sentry's built-in
+   hiding of anything that looks like a token, password or session.
+2. `requirements.txt` now allows only Sentry 3.x (`sentry-sdk[fastapi]>=3.1,<4`). Sentry 4 will
+   arrive as a Dependabot pull request that has to pass CI, never by surprise in a deploy.
+3. A new test starts Sentry for real with a fake address (nothing is sent) and checks the privacy
+   settings Sentry actually ends up with. Before, Sentry was never started in any test, because it
+   only switches on in production.
+
+**Tested end to end**
+
+| Check | Before | After |
+|---|---|---|
+| New test, old start-up code (Sentry 3.1.0) | ❌ `TypeError: Unknown option 'send_default_pii'` | — |
+| New test, fixed code (Sentry 3.1.0) | — | ✅ 4 passed |
+| Backend image built from scratch, server started with a Sentry DSN (like Render) | ❌ crashed on start (Render deploy log) | ✅ "Sentry initialised (environment=production)", start-up continues |
+| Full backend suite | 261 passed | ✅ 265 passed |
+| Live deploy through `cd.yml` | ❌ deploy failed, old version kept | to confirm after merge |
+
+**Lesson:** an open-ended version range (`>=2.0.0`) let a new major release reach production
+without any pull request. Every dependency that runs at start-up now needs either an upper limit or
+a test that runs it the way production does; this one has both.
+
+**Guarding test:** `backend/tests/unit/test_sentry_init.py`
 
 ---
 
