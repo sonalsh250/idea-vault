@@ -26,7 +26,7 @@ async def test_health_reports_the_running_commit(client, monkeypatch):
     async with client:
         response = await client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": "0.1.0", "commit": SHA}
+    assert response.json() == {"status": "ok", "version": "0.1.1", "commit": SHA}
 
 
 async def test_health_says_unknown_when_no_commit_is_set(client, monkeypatch):

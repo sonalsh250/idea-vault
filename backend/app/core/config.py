@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     # App
     APP_NAME: str = "Idea Vault"
-    APP_VERSION: str = "0.1.0"
+    APP_VERSION: str = "0.1.1"
     DEBUG: bool = False
 
     # Observability — Sentry error tracking. Fully inert when SENTRY_DSN is empty,
