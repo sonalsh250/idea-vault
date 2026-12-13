@@ -37,5 +37,5 @@ numpy>=1.26.0                # Required by huggingface_hub feature_extraction() 
 certifi>=2024.6.0             # SSL certificates (important for secure API calls)
 
 # Observability
-sentry-sdk[fastapi]>=2.0.0    # error tracking + performance tracing (inert unless SENTRY_DSN is set)
+sentry-sdk[fastapi]>=3.1,<4   # error tracking + tracing (inert unless SENTRY_DSN is set). <4: a new major arrives as a Dependabot PR, not in a deploy (BUG-011)
 langfuse>=3.0.0              # LLM observability: traces + user feedback (inert unless LANGFUSE keys set)
