@@ -20,6 +20,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-010 | Switching collections quickly can show the wrong collection's ideas | Low | 🟢 Fixed |
 | BUG-011 | Backend crashes on start in production after Sentry's 3.0 release | High | 🟢 Fixed |
 | BUG-012 | One-time sign-in and email codes are written in full to the server logs | Low | 🔴 Open |
+| BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🔴 Open |
 
 ---
 
@@ -641,6 +642,72 @@ route), for example with a small logging filter that replaces `code=…` and `to
 comment in `auth.py` at the same time.
 
 **Tested end to end** — to do once fixed.
+**Guarding test:** to do.
+
+---
+
+## BUG-013 — Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit
+- **Severity:** High
+- **Status:** 🔴 Open
+- **Found:** 2026-12-15, first run of the manual provider check (`.github/workflows/provider-check.yml`)
+- **Where:** model names in `backend/app/core/config.py` (Groq, Cerebras) and hardcoded in
+  `backend/app/core/llm_config.py` (OpenRouter tier map); embeddings in
+  `backend/app/services/embedding_service.py`
+
+**What happens**
+Five of the six model slots in the failover chains fail, and the embedding call fails:
+
+| Tier | Order | Provider / model | Result | Meaning |
+|---|---|---|---|---|
+| FAST | 1 | Groq `llama-3.1-8b-instant` | 404, not in model list | Retired on Groq (or no access for this key) |
+| FAST | 2 | Cerebras `gpt-oss-120b` | 402, listed | Model exists, but now needs payment |
+| FAST | 3 | OpenRouter `openai/gpt-oss-20b:free` | 404, not in model list | Free version retired; only paid `openai/gpt-oss-20b` left |
+| STANDARD | 1 | Cerebras `gpt-oss-120b` | 402, listed | Same as above |
+| STANDARD | 2 | Groq `openai/gpt-oss-120b` | **OK** | The only working model |
+| STANDARD | 3 | OpenRouter `openai/gpt-oss-120b:free` | 404, not in model list | Free version retired; only paid `openai/gpt-oss-120b` left |
+| Embeddings | – | Hugging Face `all-MiniLM-L6-v2` | 402 | Free credit used up |
+
+So the **FAST tier has no working model at all**, and the STANDARD tier hangs on a single
+provider (Groq).
+
+**Why**
+Free AI providers change their offers without notice: models get retired, and "free" models
+become paid. The app only notices when a call fails, and the OpenRouter model names are hardcoded,
+so changing them needs a code change and a deploy (risks I-1 and R-2 in `pipeline.md`).
+
+**Who is affected**
+Every chat user in production, today:
+- The intent and route classifiers use FAST. When it fails they fall back to a default
+  (`SEMANTIC_SEARCH` / `AGENT_READ`), so greetings, listing and counting questions are no longer
+  routed correctly.
+- The query rewriter and history summarizer also use FAST, so they are skipped.
+- `SEMANTIC_SEARCH` needs an embedding of the question, and embeddings fail, so search-based
+  answers likely fail too. Saving ideas cannot add them to vector search.
+- Agent replies (STANDARD) still work, through Groq only, with no backup.
+
+These failures are caught and degraded quietly in code (and sent to Sentry), which is why the app
+looked up while the AI behind it was mostly down.
+
+**How it was found**
+The first run of the provider check: for each chain model it reads the provider's model list and
+sends a 1-token call, then sends one embedding call.
+
+Side note: `config.py` also has `LLM_OPENROUTER_MODEL`, `LLM_OPENROUTER_FALLBACK_MODEL` and
+`LLM_CLASSIFIER_MODEL_OPENROUTER`, but the failover chain never reads them (one log line in
+`agent_service.py` prints the first). They look like they control OpenRouter models but do not.
+
+**Fix**
+Not fixed yet. Suggested:
+1. Pick working free models from each provider's current model list (FAST needs a fast model;
+   STANDARD needs tool calling), and set Groq/Cerebras through Render env vars.
+2. Move the OpenRouter model names into env settings so a retirement no longer needs a deploy,
+   and remove the unused OpenRouter settings.
+3. Embeddings: add credit, or move to another free embedding provider with the same 384-dimension
+   model (otherwise every stored idea must be re-embedded).
+4. Add a test that fails if a tier chain is empty or a model name is blank, and run the provider
+   check on a schedule (the Phase 7 provider canary).
+
+**Tested end to end** — to do once fixed (re-run the provider check: every row `ok`).
 **Guarding test:** to do.
 
 ---

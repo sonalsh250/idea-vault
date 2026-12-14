@@ -304,8 +304,9 @@ a weekly cron and by hand with repo secrets, never on PRs from forks and never b
 configured model ID is gone.
 
 **Checklist**
-- [ ] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list
-  + 1-token call per chain model, plus one embedding call; first run pending repo secrets
+- [x] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list
+  + 1-token call per chain model, plus one embedding call. First run 2026-12-15 found 5 of 6 chat
+  models and the embeddings failing → BUG-013
 - [ ] Shared eval setup (runner, two modes, baselines, report)
 - [ ] One suite per existing AI feature, in the order above (intent + guardrails first)
 - [ ] Deterministic eval gating CI
