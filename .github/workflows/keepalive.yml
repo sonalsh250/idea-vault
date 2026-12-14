@@ -1,0 +1,56 @@
+# Keep the free Render backend awake, and wake it if it has fallen asleep.
+#
+# Render's free plan puts the backend to sleep after 15 minutes without requests.
+# cron-job.org pings it every 10 minutes, but on 2026-12-14 one of its pings was
+# blocked by Cloudflare's bot check (403 "Just a moment…"), the backend fell asleep,
+# and Render then refused to wake it for cron-job.org's requests (503
+# hibernate-wake-error) for over two hours. Requests from other sources woke it on
+# the first try. This workflow is that second, independent source: either pinger
+# alone keeps the backend awake.
+#
+# It retries for a few minutes because waking a sleeping backend takes ~30-50 s.
+# Needs the BACKEND_URL repository variable (same one cd.yml uses).
+# Note: GitHub may start scheduled runs a few minutes late, and pauses scheduled
+# workflows in a repo with no activity for 60 days (any commit restarts them).
+name: Keep-alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: Ping backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 16 # worst case: 8 × (90 s timeout + 20 s pause)
+    env:
+      BACKEND_URL: ${{ vars.BACKEND_URL }}
+      ATTEMPTS: 8 # 8 tries, 20 s apart, each allowed 90 s: covers a slow wake
+      PAUSE: 20
+    steps:
+      - name: Ping /health until it answers 200
+        run: |
+          if [[ -z $BACKEND_URL ]]; then
+            echo "::error::BACKEND_URL repository variable is not set."
+            exit 1
+          fi
+          for i in $(seq 1 "$ATTEMPTS"); do
+            headers=$(mktemp)
+            result=$(curl -s -o /dev/null -D "$headers" --max-time 90 \
+              -w '%{http_code} %{time_total}s' "$BACKEND_URL/health" || echo "000 timeout")
+            routing=$(grep -i '^x-render-routing:' "$headers" | tr -d '\r' | cut -d' ' -f2)
+            echo "attempt $i: $result${routing:+ (render: $routing)}"
+            if [[ ${result%% *} == 200 ]]; then
+              exit 0
+            fi
+            sleep "$PAUSE"
+          done
+          echo "::error::Backend did not answer 200 after $ATTEMPTS attempts."
+          exit 1
