@@ -19,6 +19,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-009 | Frontend build fails if Google Fonts can't be reached | Medium | 🟢 Fixed |
 | BUG-010 | Switching collections quickly can show the wrong collection's ideas | Low | 🟢 Fixed |
 | BUG-011 | Backend crashes on start in production after Sentry's 3.0 release | High | 🟢 Fixed |
+| BUG-012 | One-time sign-in and email codes are written in full to the server logs | Low | 🔴 Open |
 
 ---
 
@@ -595,6 +596,52 @@ without any pull request. Every dependency that runs at start-up now needs eithe
 a test that runs it the way production does; this one has both.
 
 **Guarding test:** `backend/tests/unit/test_sentry_init.py`
+
+---
+
+## BUG-012 — One-time sign-in and email codes are written in full to the server logs
+- **Severity:** Low
+- **Status:** 🔴 Open (owner: fix later)
+- **Found:** 2026-12-14, reading the live backend logs on Render while debugging the keep-alive job
+- **Where:** the uvicorn access log (every request is logged with its full URL, query included);
+  the routes `GET /api/auth/google/callback`, `GET /api/auth/google/token` and
+  `GET /api/auth/verify-email` in `backend/app/api/auth.py`
+
+**What happens**
+Each request line in the backend log shows the whole web address, so three kinds of one-time
+code appear in plain text:
+
+| Route | Code in the address | How long it stays usable |
+|---|---|---|
+| `/api/auth/google/callback?code=…` | Google's sign-in code | One use, a few minutes (Google's rule) |
+| `/api/auth/google/token?code=…` | Our own code that is swapped for the login tokens | One use, 60 seconds |
+| `/api/auth/verify-email?token=…` | The email-verification token | One use, **24 hours** |
+
+A comment in `auth.py` even says the Google code "never appears in server logs"; the code itself
+keeps that promise, but the access log does not.
+
+**Why**
+uvicorn's access log prints the full request line. Nothing removes query values before it is
+written.
+
+**Who is affected**
+Only someone who can read the backend logs (the Render dashboard, or any log export added later).
+The Google and sign-in codes are used up within seconds, so a stolen copy is almost always already
+worthless. The email-verification token is the one real exposure: until it is used, someone with
+log access could use it to confirm that account's email address. The charter says logs must not
+contain secrets, so this breaks that rule even though the practical risk is small.
+
+**How it was found**
+The Render backend logs for a Google sign-in on 2026-12-14 showed both `code=` values in full.
+
+**Fix**
+Not fixed yet. Suggested: hide query values in the access log for these routes (or for every
+route), for example with a small logging filter that replaces `code=…` and `token=…` with
+`code=[hidden]`, plus a test that sends such a request and checks the log line. Correct the
+comment in `auth.py` at the same time.
+
+**Tested end to end** — to do once fixed.
+**Guarding test:** to do.
 
 ---
 
