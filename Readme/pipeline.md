@@ -304,6 +304,8 @@ a weekly cron and by hand with repo secrets, never on PRs from forks and never b
 configured model ID is gone.
 
 **Checklist**
+- [ ] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list
+  + 1-token call per chain model, plus one embedding call; first run pending repo secrets
 - [ ] Shared eval setup (runner, two modes, baselines, report)
 - [ ] One suite per existing AI feature, in the order above (intent + guardrails first)
 - [ ] Deterministic eval gating CI

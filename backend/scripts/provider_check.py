@@ -1,0 +1,180 @@
+"""
+Provider check: is every AI model the app is configured to use still reachable?
+
+Usage (from the backend/ directory, with provider keys in the environment):
+    python -m scripts.provider_check
+
+Run by .github/workflows/provider-check.yml with repository secrets. For every
+endpoint in the app's real failover chains (FAST and STANDARD) it:
+    1. fetches the provider's model list (free, no tokens) and checks the model ID is listed;
+    2. sends one tiny chat call (max_tokens=1) to see the model actually answers.
+It then sends one embedding call to Hugging Face.
+
+Each failure is labelled: retired model (404), no credit (402), bad key (401/403),
+rate limited (429), provider error (5xx) or network error. Key values are never
+printed. Exits 1 when any configured check fails or a tier has no endpoint at all.
+
+The chains come from app.core.llm_client, so this checks exactly what production
+uses; model overrides come from the same env settings the app reads.
+"""
+
+import os
+import sys
+
+# The deployed app runs with LLM_PROVIDER=openrouter (the multi-provider chain).
+os.environ.setdefault("LLM_PROVIDER", "openrouter")
+# A GitHub Actions variable that is not set arrives as an empty string; drop those
+# so the app's code defaults apply instead of an empty model name.
+for _name in [n for n, v in os.environ.items() if n.startswith("LLM_") and not v]:
+    del os.environ[_name]
+
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI  # noqa: E402
+
+from app.core.config import settings  # noqa: E402
+from app.core.llm_client import LLMEndpoint, _cloud_chain  # noqa: E402
+from app.core.llm_config import ModelTier  # noqa: E402
+from app.services.embedding_service import _HF_MODEL  # noqa: E402
+
+_SECRETS = [
+    settings.OPENROUTER_API_KEY,
+    settings.GROQ_API_KEY,
+    settings.CEREBRAS_API_KEY,
+    settings.HUGGINGFACE_API_TOKEN,
+]
+
+_STATUS_LABELS = {
+    401: "bad key",
+    402: "no credit",
+    403: "bad key or no access",
+    404: "model retired or not found",
+    429: "rate limited",
+}
+
+
+def _scrub(text: str, limit: int = 160) -> str:
+    """Remove any key value from an error message and shorten it."""
+    for secret in _SECRETS:
+        if secret:
+            text = text.replace(secret, "***")
+    text = " ".join(text.split())
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def _describe_error(exc: Exception) -> str:
+    if isinstance(exc, APIStatusError):
+        code = exc.status_code
+        label = _STATUS_LABELS.get(code, "provider error" if code >= 500 else "request rejected")
+        return f"{code} {label}: {_scrub(str(exc))}"
+    if isinstance(exc, (APIConnectionError, APITimeoutError)):
+        return f"network error: {type(exc).__name__}"
+    return f"{type(exc).__name__}: {_scrub(str(exc))}"
+
+
+def _check_endpoint(endpoint: LLMEndpoint) -> tuple[str, str]:
+    """Return (listed, call) results for one endpoint."""
+    client = OpenAI(
+        base_url=endpoint.base_url,
+        api_key=endpoint.api_key,
+        default_headers=endpoint.extra_headers or None,
+        timeout=30,
+        max_retries=0,
+    )
+
+    try:
+        ids = {m.id for m in client.models.list()}
+        listed = "yes" if endpoint.model in ids else "NO, not in the model list"
+    except Exception as exc:  # report every failure, never stop the check
+        listed = f"FAIL, {_describe_error(exc)}"
+
+    try:
+        client.chat.completions.create(
+            model=endpoint.model,
+            messages=[{"role": "user", "content": "Say ok."}],
+            max_tokens=1,
+        )
+        call = "ok"
+    except Exception as exc:
+        call = f"FAIL, {_describe_error(exc)}"
+
+    return listed, call
+
+
+def _check_embeddings() -> str:
+    if not settings.HUGGINGFACE_API_TOKEN:
+        return "FAIL, HUGGINGFACE_API_TOKEN is not set"
+    try:
+        from huggingface_hub import InferenceClient
+
+        client = InferenceClient(provider="hf-inference", api_key=settings.HUGGINGFACE_API_TOKEN)
+        vector = client.feature_extraction("ping", model=_HF_MODEL)
+        return f"ok ({len(vector)} dimensions)"
+    except Exception as exc:
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+        label = f"{code} {_STATUS_LABELS.get(code, 'error')}: " if code else ""
+        return f"FAIL, {label}{_scrub(str(exc))}"
+
+
+def main() -> int:
+    lines = ["## Provider check", ""]
+    failed = False
+
+    keys = {
+        "Cerebras": settings.CEREBRAS_API_KEY,
+        "Groq": settings.GROQ_API_KEY,
+        "OpenRouter": settings.OPENROUTER_API_KEY,
+        "Hugging Face": settings.HUGGINGFACE_API_TOKEN,
+    }
+    missing = [name for name, key in keys.items() if not key]
+    lines.append("Keys configured: " + ", ".join(n for n in keys if n not in missing))
+    if missing:
+        lines.append(f"Keys missing (skipped): {', '.join(missing)}")
+    lines.append("")
+
+    lines += ["| Tier | Order | Provider | Model | In model list | 1-token call |", "|---|---|---|---|---|---|"]
+    results: dict[tuple[str, str], tuple[str, str]] = {}
+    tier_ok: dict[str, bool] = {}
+    for tier in (ModelTier.FAST, ModelTier.STANDARD):
+        chain = _cloud_chain(tier)
+        tier_ok[tier.value] = False
+        if not chain:
+            lines.append(f"| {tier.value} | – | – | – | – | FAIL, chain is empty (no keys) |")
+            failed = True
+            continue
+        for position, endpoint in enumerate(chain, start=1):
+            key = (endpoint.provider, endpoint.model)
+            if key not in results:  # same model in both tiers: check it once
+                results[key] = _check_endpoint(endpoint)
+            listed, call = results[key]
+            if call == "ok":
+                tier_ok[tier.value] = True
+            if call != "ok" or listed != "yes":
+                failed = True
+            lines.append(
+                f"| {tier.value} | {position} | {endpoint.provider} | `{endpoint.model}` | {listed} | {call} |"
+            )
+
+    embeddings = _check_embeddings()
+    if not embeddings.startswith("ok"):
+        failed = True
+
+    lines += [
+        "",
+        f"**Embeddings** (Hugging Face `{_HF_MODEL}`): {embeddings}",
+        "",
+        "**Chat usable per tier** (at least one model answered): "
+        + ", ".join(f"{t} {'yes' if ok else 'NO'}" for t, ok in tier_ok.items()),
+        "",
+        "Result: " + ("some checks failed, see the rows marked FAIL or NO." if failed else "all checks passed."),
+    ]
+
+    report = "\n".join(lines)
+    print(report)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write(report + "\n")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
