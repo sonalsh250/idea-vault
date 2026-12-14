@@ -34,6 +34,7 @@ branch ──PR──► CI on the PR  ──(required checks green)──► me
 | Pull request | `codeql.yml` | Security code scan (Python, TypeScript) | Nothing (findings appear in the Security tab) |
 | Merge to `main` | `ci.yml` again | Same jobs on the merged code | `cd.yml` (only starts after a green run) |
 | After CI on `main` | `cd.yml` | Deploy hooks → wait → live checks → `@smoke` Playwright | Nothing; a red run is the alarm |
+| Every 10 min | `keepalive.yml` | Pings backend `/health`, retrying until it answers (wakes it if asleep) | — |
 | Weekly | `dependabot.yml` | Grouped dependency PRs (pip, npm, GitHub Actions) | — |
 
 **The justification rule.** Every control here answers *"which concrete risk or past incident does
@@ -54,7 +55,7 @@ files refer to these IDs.
 | I-4 | Topic guardrail false positives and misses | Parametrised guardrail table; **golden-dataset eval in Phase 7** |
 | I-5 | Hydration mismatch in the UI | Every E2E journey fails on any browser `console.error` |
 | I-6 | Config drift between local, docs and Render | `.env.example` + a test that keeps it in sync with `config.py` |
-| I-7 | Render free-tier cold start (~50 s) | Keep-alive cron; smoke checks use long timeouts and retries |
+| I-7 | Render free-tier cold start (~50 s) | Two independent keep-alive pingers (§3.7); smoke checks use long timeouts and retries |
 | I-8 | Cross-user data access (highest-impact bug class) | Isolation matrix on every ideas/tasks/collections/agent route |
 | I-9 | The AI agent must never write without approval | Write-gate tests: proposals only, reject has no side effects |
 
@@ -206,6 +207,20 @@ Most of the time is CI running twice; the Render build takes about a minute.
   prompts (3.x `data_collection`, all private categories off explicitly).
 - Langfuse traces the LLM calls (inert unless its keys are set).
 
+**Keep-alive.** Render's free plan puts the backend to sleep after 15 minutes without requests.
+Two independent pingers call `/health` every 10 minutes; either one alone keeps it awake:
+- **cron-job.org** (external).
+- **`.github/workflows/keepalive.yml`**, which retries for a few minutes so it can also *wake* a
+  sleeping backend (~30–50 s).
+
+**Issue we hit (2026-12-14).** At 08:00 Cloudflare, in front of Render, blocked one cron-job.org ping
+with a bot check (`403`, `cf-mitigated: challenge`, "Just a moment…"). The backend went 15 minutes
+without a request and Render put it to sleep. After that, Render answered every cron-job.org ping
+with `503` `x-render-routing: hibernate-wake-error` and never woke the backend, for over two hours,
+until a person visited. A controlled test showed plain requests from other sources wake it on the
+first try (~32 s): the problem is cron-job.org's source, not the request's headers. Our app was
+never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinger from GitHub.
+
 ---
 
 ## 4. Decisions
@@ -230,7 +245,7 @@ Most of the time is CI running twice; the Render build takes about a minute.
 | R-2 | OpenRouter tier models live in code, so a retirement needs a deploy | Provider canary (Phase 7) warns first; consider env overrides |
 | R-3 | No migration tool; a rollback can't undo a schema change | Keep schema changes additive; add Alembic at the first destructive one |
 | R-4 | Free-tier LLM flakiness makes live evals non-deterministic | Live evals non-blocking; the deterministic layer gates PRs |
-| R-6 | Free Render cold starts and slow builds | Long timeouts and retries in `cd.yml`; keep-alive cron |
+| R-6 | Free Render cold starts and slow builds; a single blocked keep-alive ping lets the backend sleep | Long timeouts and retries in `cd.yml`; two independent keep-alive pingers (§3.7) |
 | R-7 | Integration and E2E tests need Docker | Plain `pytest` skips integration tests; `npm test` needs no Docker |
 | R-10 | Most backend dependencies have no upper version limit, and production-only code (Sentry, Langfuse) isn't run in CI — how BUG-011 happened | Sentry capped and tested; still open: cap/lock the rest, start Langfuse in a test |
 
