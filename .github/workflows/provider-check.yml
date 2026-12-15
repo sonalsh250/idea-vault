@@ -12,8 +12,8 @@
 # PROVIDER_CHECK_PARKED repository variable (e.g. "cerebras"): reported, never counted,
 # and the report says when one answers again. Rules: backend/scripts/provider_check_rules.py.
 #
-# Needs repository secrets OPENROUTER_API_KEY, GROQ_API_KEY, CEREBRAS_API_KEY and
-# HUGGINGFACE_API_TOKEN. Every LLM_* value and EMBEDDING_PROVIDER set on Render must
+# Needs repository secrets OPENROUTER_API_KEY, GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY
+# and HUGGINGFACE_API_TOKEN. Every LLM_* value and EMBEDDING_PROVIDER set on Render must
 # also be set here as a repository variable with the same value, so this checks
 # what is deployed, not the code default. A variable that is not set uses the default.
 # Never runs on pull requests, so they never see these secrets. GitHub pauses scheduled
@@ -44,6 +44,7 @@ jobs:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       HUGGINGFACE_API_TOKEN: ${{ secrets.HUGGINGFACE_API_TOKEN }}
       LLM_CEREBRAS_MODEL_FAST: ${{ vars.LLM_CEREBRAS_MODEL_FAST }}
       LLM_CEREBRAS_MODEL_STANDARD: ${{ vars.LLM_CEREBRAS_MODEL_STANDARD }}
@@ -51,6 +52,8 @@ jobs:
       LLM_GROQ_MODEL_STANDARD: ${{ vars.LLM_GROQ_MODEL_STANDARD }}
       LLM_OPENROUTER_MODEL_FAST: ${{ vars.LLM_OPENROUTER_MODEL_FAST }}
       LLM_OPENROUTER_MODEL_STANDARD: ${{ vars.LLM_OPENROUTER_MODEL_STANDARD }}
+      LLM_GEMINI_MODEL_FAST: ${{ vars.LLM_GEMINI_MODEL_FAST }}
+      LLM_GEMINI_MODEL_STANDARD: ${{ vars.LLM_GEMINI_MODEL_STANDARD }}
       LLM_CHAIN_ORDER_FAST: ${{ vars.LLM_CHAIN_ORDER_FAST }}
       LLM_CHAIN_ORDER_STANDARD: ${{ vars.LLM_CHAIN_ORDER_STANDARD }}
       EMBEDDING_PROVIDER: ${{ vars.EMBEDDING_PROVIDER }}

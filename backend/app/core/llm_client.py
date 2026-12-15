@@ -1,7 +1,7 @@
 """
 Cross-provider LLM failover.
 
-Every configured cloud provider (Cerebras, Groq, OpenRouter) exposes an
+Every configured cloud provider (Cerebras, Groq, OpenRouter, Gemini) exposes an
 OpenAI-compatible ``/v1`` API, so the same ``AsyncOpenAI`` client works for each
 — only ``base_url`` + ``api_key`` + ``model`` differ. This module builds an
 ordered failover CHAIN of endpoints per model tier and walks it until one
@@ -145,7 +145,23 @@ def _cloud_chain(tier: ModelTier) -> list[LLMEndpoint]:
         else None
     )
 
-    endpoints = {"cerebras": cerebras, "groq": groq, "openrouter": openrouter}
+    gemini = (
+        LLMEndpoint(
+            provider="gemini",
+            # Google's OpenAI-compatible endpoint for the Gemini API.
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+            api_key=settings.GEMINI_API_KEY,
+            model=(
+                settings.LLM_GEMINI_MODEL_STANDARD
+                if standard
+                else settings.LLM_GEMINI_MODEL_FAST
+            ),
+        )
+        if settings.GEMINI_API_KEY
+        else None
+    )
+
+    endpoints = {"cerebras": cerebras, "groq": groq, "openrouter": openrouter, "gemini": gemini}
     order = settings.LLM_CHAIN_ORDER_STANDARD if standard else settings.LLM_CHAIN_ORDER_FAST
     return [endpoints[name] for name in order if endpoints[name] is not None]
 

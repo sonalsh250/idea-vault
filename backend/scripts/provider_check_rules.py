@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 # Same names as app.core.config.LLM_CHAIN_PROVIDERS (kept here so this module
 # imports nothing from the app).
-KNOWN_PROVIDERS = ("cerebras", "groq", "openrouter")
+KNOWN_PROVIDERS = ("cerebras", "groq", "openrouter", "gemini")
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,11 @@ class Verdict:
     @property
     def ok(self) -> bool:
         return not self.failures
+
+
+def is_listed(model: str, ids: set[str]) -> bool:
+    """Is the model in the provider's list? Gemini lists ids as "models/<id>"."""
+    return model in ids or f"models/{model}" in ids
 
 
 def parse_parked(raw: str) -> frozenset[str]:

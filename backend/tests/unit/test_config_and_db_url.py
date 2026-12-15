@@ -73,6 +73,7 @@ def test_allowed_origins_from_a_dotenv_file(tmp_path, monkeypatch):
         ("groq,openrouter,cerebras", ["groq", "openrouter", "cerebras"]),
         (" Groq , OPENROUTER ,cerebras ", ["groq", "openrouter", "cerebras"]),
         ("groq,openrouter", ["groq", "openrouter"]),
+        ("groq,openrouter,gemini,cerebras", ["groq", "openrouter", "gemini", "cerebras"]),
         (["groq", "cerebras"], ["groq", "cerebras"]),
     ],
 )
@@ -113,6 +114,8 @@ def test_model_names_are_trimmed(monkeypatch):
         "LLM_GROQ_MODEL_STANDARD",
         "LLM_CEREBRAS_MODEL_FAST",
         "LLM_CEREBRAS_MODEL_STANDARD",
+        "LLM_GEMINI_MODEL_FAST",
+        "LLM_GEMINI_MODEL_STANDARD",
         "LLM_OPENROUTER_MODEL_FAST",
         "LLM_OPENROUTER_MODEL_STANDARD",
     ],
