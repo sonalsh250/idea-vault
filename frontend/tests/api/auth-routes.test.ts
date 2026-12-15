@@ -4,7 +4,7 @@
  * cookies on the frontend domain and must never hand a token to browser JS.
  */
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { callOf, fakeCookieStore, mockFetch, setCookies } from "../helpers";
 
@@ -14,7 +14,10 @@ vi.mock("next/headers", () => ({ cookies: async () => store.current }));
 import { POST as login } from "@/app/api/auth/login/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import { POST as oauthToken } from "@/app/api/auth/oauth-token/route";
+import { POST as forgotPassword } from "@/app/api/auth/forgot-password/route";
 import { POST as refresh } from "@/app/api/auth/refresh/route";
+import { POST as resendVerification } from "@/app/api/auth/resend-verification/route";
+import { POST as resetPassword } from "@/app/api/auth/reset-password/route";
 import * as sessionRoute from "@/app/api/auth/session/route";
 
 const clearSession = sessionRoute.DELETE;
@@ -201,5 +204,44 @@ describe("cross-site requests to cookie-setting routes (regression for BUG-007)"
     );
     expect(res.status).toBe(200);
     expect(setCookies(res)).toHaveLength(2);
+  });
+});
+
+// ── Password and verification emails (regression for BUG-015) ─────────────────
+// These routes used the old BACKEND_URL name, which Render does not set, so in
+// production they called http://backend:8000 (a Docker-only address) and failed.
+// They must find the backend like every other route: INTERNAL_API_URL first.
+describe.each([
+  ["forgot-password", forgotPassword, { email: "a@example.com" }],
+  ["reset-password", resetPassword, { token: "reset-token", new_password: "New-Pw-12345" }],
+  ["resend-verification", resendVerification, { email: "a@example.com" }],
+] as const)("POST /api/auth/%s", (name, route, body) => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("calls the backend at INTERNAL_API_URL and forwards the body", async () => {
+    const fetchMock = mockFetch(Response.json({ detail: "ok" }));
+    const res = await route(jsonRequest(`/api/auth/${name}`, body));
+
+    expect(res.status).toBe(200);
+    const [url, init] = callOf(fetchMock, 0);
+    expect(url).toBe(`http://backend.test/api/auth/${name}`);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual(body);
+  });
+
+  it("ignores the old BACKEND_URL name", async () => {
+    vi.stubEnv("BACKEND_URL", "http://backend:8000");
+    const fetchMock = mockFetch(Response.json({ detail: "ok" }));
+    await route(jsonRequest(`/api/auth/${name}`, body));
+    expect(callOf(fetchMock, 0)[0]).toBe(`http://backend.test/api/auth/${name}`);
+  });
+
+  it("passes the backend's error (status + detail) through unchanged", async () => {
+    mockFetch(Response.json({ detail: "Invalid or expired token." }, { status: 400 }));
+    const res = await route(jsonRequest(`/api/auth/${name}`, body));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ detail: "Invalid or expired token." });
   });
 });

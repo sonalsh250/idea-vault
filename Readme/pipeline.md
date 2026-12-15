@@ -94,7 +94,7 @@ UI, so most tests live here (testing pyramid).
 - 24 old style findings in app code (long lines, late imports) are left alone; CI checks app code
   for real errors only (`ruff --select F`) and tests fully.
 
-### 3.2 Frontend tests — 98 tests
+### 3.2 Frontend tests — 107 tests
 **What.** Vitest + Testing Library + jsdom: `proxy.ts` (auth gate, silent refresh, forged tokens),
 BFF auth routes (httpOnly cookies, tokens never in response bodies), `lib/api.ts` and
 `lib/server-api.ts` (one refresh, one retry, never a loop), agent `DiffView`/`ProposalCard`, forms,
@@ -163,7 +163,10 @@ and dependency audits are mandatory.
    Playwright tests against the live site. Any failure turns the run red and GitHub emails.
 
 Needs repository variables `BACKEND_URL`, `FRONTEND_URL` and secrets `RENDER_DEPLOY_HOOK_BACKEND`,
-`RENDER_DEPLOY_HOOK_FRONTEND`. Proven on real merges: deploy both, deploy one, skip both (44 s), and
+`RENDER_DEPLOY_HOOK_FRONTEND`. Since 2026-12-15 `BACKEND_URL` is the backend's own subdomain
+(`https://api.idea-vault.mlguppy.site`), not the `onrender.com` address: Google flagged that address
+as phishing because Google sign-in started there (BUG-014). Visitors' browsers must only open our
+own domain. Proven on real merges: deploy both, deploy one, skip both (44 s), and
 red when a deploy never went live.
 
 **Why.** Charter: "post-deploy smoke checks are mandatory" and red code must never deploy.
@@ -267,8 +270,8 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 |---|---|---|
 | Backend tests | 286 (unit + integration), ~43 s | 2026-12-15 |
 | Backend coverage | floor **68 %** in CI; last measured 69 % | 2026-12-15 |
-| Frontend tests | 98, ~6 s | 2026-12-13 |
-| Frontend coverage | floors 44 / 40 / 36 / 45 (statements / branches / functions / lines); measured 44.8 % statements | 2026-12-12 |
+| Frontend tests | 107, ~6 s | 2026-12-15 |
+| Frontend coverage | floors 45 / 40 / 38 / 47 (statements / branches / functions / lines); measured 45.9 % statements | 2026-12-15 |
 | E2E | 4 journeys + 2 smoke, ~7 s, 12/12 over 3 runs | 2026-12-12 |
 | CI wall-clock (green) | 4 min 8 s (E2E is the longest job) | 2026-12-12 |
 | CD, nothing to deploy | 44 s | 2026-12-13 |
