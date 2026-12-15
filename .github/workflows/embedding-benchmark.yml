@@ -1,0 +1,69 @@
+# TEMPORARY (BUG-013) — remove before the PR into main.
+#
+# Can the backend run all-MiniLM-L6-v2 itself (ONNX, via FastEmbed) instead of
+# calling Hugging Face's API, which is out of free credit?
+#   1. Memory and speed: the production backend image, in a container capped at
+#      512 MB like Render's free plan.
+#   2. Same vectors? Local ONNX output vs the original sentence-transformers model
+#      (what Hugging Face's API served), so stored ideas may not need re-embedding.
+# No secrets, no database. Results go to the run summary.
+name: Embedding benchmark (temporary)
+
+on:
+  push:
+    branches: [fix/bug-013-ai-providers]
+    paths:
+      - .github/workflows/embedding-benchmark.yml
+      - .github/bench/embedding/**
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Local embedding model
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the production backend image
+        run: docker build -q -t backend-bench backend
+
+      - name: Memory and speed inside 512 MB
+        run: |
+          set +e
+          docker run --rm --memory=512m --memory-swap=512m \
+            -e PYTHONPATH=/app \
+            -v "$PWD/.github/bench/embedding:/bench:ro" \
+            backend-bench sh -c '
+              pip install -q --no-cache-dir fastembed >/dev/null 2>&1 &&
+              python -c "from fastembed import TextEmbedding; TextEmbedding(\"sentence-transformers/all-MiniLM-L6-v2\", cache_dir=\"/tmp/fastembed_cache\")" >/dev/null 2>&1 &&
+              python /bench/measure.py' > measure.md 2> measure.err
+          code=$?
+          {
+            echo "## 1. Memory and speed (production image, 512 MB cap)"
+            echo
+            cat measure.md
+            echo
+            if [ "$code" = 137 ]; then echo "**Killed: ran out of the 512 MB.**"; fi
+            if [ "$code" != 0 ]; then echo "Exit code $code"; echo '```'; tail -20 measure.err; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat measure.md measure.err
+          exit $code
+
+      - uses: actions/setup-python@v7
+        if: always()
+        with:
+          python-version: "3.12"
+
+      - name: Same vectors as the original model?
+        if: always()
+        run: |
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet sentence-transformers fastembed
+          {
+            echo "## 2. Local ONNX vs original model (what Hugging Face's API served)"
+            echo
+            python .github/bench/embedding/compare.py
+          } >> "$GITHUB_STEP_SUMMARY"
