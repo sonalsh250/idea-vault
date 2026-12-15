@@ -17,7 +17,7 @@ pydantic[email]            # EmailStr support
 # Auth & security
 PyJWT>=2.10.0               # access tokens (HS256); replaced python-jose, which has unfixed advisories (BUG-008)
 bcrypt>=4.0.0               # password hashing (replaces passlib)
-python-multipart>=0.0.9     # required for OAuth2PasswordRequestForm
+python-multipart>=0.0.34     # required for OAuth2PasswordRequestForm
 authlib>=1.3.0              # OAuth 2.0 / OpenID Connect client (Google login)
 httpx>=0.27.0               # async HTTP — required by authlib's async integration
 itsdangerous>=2.0.0         # session signing — required by SessionMiddleware for OAuth state
