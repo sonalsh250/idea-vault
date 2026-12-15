@@ -5,6 +5,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        # Skip the embedding model download (BUG-013); these stacks use EMBEDDING_PROVIDER=huggingface or fakes.
+        EMBEDDING_MODEL_PREFETCH: "false"
     ports:
       - "8000:8000"
     env_file:

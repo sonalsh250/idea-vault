@@ -31,6 +31,7 @@ plan, Docker); monitored with Sentry and Langfuse.
 - **Commits:** only when the owner asks. Stage files by explicit path and check the staged list.
 - **Branches:** work on `idea-vault-dev-phase2`, open a PR into `main`; the owner merges. After a
   merge, fast-forward the branch to `origin/main`. Never delete that branch; never force-push `main`.
+  A larger bug fix may get its own branch from `main`, named `fix/bug-<number>-<topic>`.
 - **Public repo:** never commit secrets, `.env` files or personal/machine-specific setup. Every push
   must pass gitleaks (CI runs it on the full history).
 - **Coverage only goes up:** floors are in `.github/workflows/ci.yml` (backend `--cov-fail-under`)

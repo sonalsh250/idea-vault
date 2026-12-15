@@ -7,6 +7,8 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Cloud providers that can appear in LLM_CHAIN_ORDER_* (see app/core/llm_client.py).
 LLM_CHAIN_PROVIDERS = ("cerebras", "groq", "openrouter")
+# Embedding providers (see app/services/embedding_service.py).
+EMBEDDING_PROVIDERS = ("local", "huggingface")
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -102,9 +104,24 @@ class Settings(BaseSettings):
     LLM_OLLAMA_BASE_URL: str = "http://localhost:11434/v1"
     LLM_OLLAMA_MODEL: str = "qwen3:14b"
 
-    # Embeddings — HuggingFace Inference API (zero memory footprint on server)
+    # Embeddings: all-MiniLM-L6-v2 (384 dimensions), either
+    #   "local"       — run by the backend itself (ONNX via FastEmbed, ~140 MB RAM), or
+    #   "huggingface" — Hugging Face's Inference API (needs HUGGINGFACE_API_TOKEN and credit).
+    # Both give identical vectors, so switching needs no re-embedding (BUG-013).
     EMBEDDING_PROVIDER: str = "huggingface"
     HUGGINGFACE_API_TOKEN: str = ""
+    # Folder holding the local model. Set in the Docker image, where the model is
+    # downloaded at build time; then it is only read from disk, never downloaded.
+    # Empty (local development): FastEmbed downloads it to its default cache.
+    EMBEDDING_MODEL_DIR: str = ""
+
+    @field_validator("EMBEDDING_PROVIDER")
+    @classmethod
+    def validate_embedding_provider(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v not in EMBEDDING_PROVIDERS:
+            raise ValueError(f"must be one of {list(EMBEDDING_PROVIDERS)}")
+        return v
     # Fast/small models used exclusively for intent classification (cheap, low-latency).
     LLM_CLASSIFIER_MODEL_OLLAMA: str = "qwen3:4b"
     LLM_OPENAI_MODEL: str = "gpt-4o-mini"

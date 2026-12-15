@@ -1,14 +1,14 @@
 # Provider check: are the AI models the app uses still reachable?
 #
 # For every model in the app's real failover chains (FAST and STANDARD), it fetches
-# the provider's model list (free) and sends one 1-token chat call, then sends one
-# Hugging Face embedding call. Each failure is labelled (retired model, no credit,
-# bad key, rate limited). The report appears in the run summary; key values are
-# never printed. Logic lives in backend/scripts/provider_check.py.
+# the provider's model list (free) and sends one 1-token chat call, then makes one
+# embedding with the configured provider (local model or Hugging Face). Each failure
+# is labelled (retired model, no credit, bad key, rate limited). The report appears in
+# the run summary; key values are never printed. Logic: backend/scripts/provider_check.py.
 #
 # Manual only for now; it will become the scheduled provider canary (pipeline.md §7).
 # Needs repository secrets OPENROUTER_API_KEY, GROQ_API_KEY, CEREBRAS_API_KEY and
-# HUGGINGFACE_API_TOKEN. Every LLM_* model or chain-order value set on Render must
+# HUGGINGFACE_API_TOKEN. Every LLM_* value and EMBEDDING_PROVIDER set on Render must
 # also be set here as a repository variable with the same value, so this checks
 # what is deployed, not the code default. A variable that is not set uses the default.
 # Runs only by hand (workflow_dispatch), so pull requests never see these secrets.
@@ -45,6 +45,7 @@ jobs:
       LLM_OPENROUTER_MODEL_STANDARD: ${{ vars.LLM_OPENROUTER_MODEL_STANDARD }}
       LLM_CHAIN_ORDER_FAST: ${{ vars.LLM_CHAIN_ORDER_FAST }}
       LLM_CHAIN_ORDER_STANDARD: ${{ vars.LLM_CHAIN_ORDER_STANDARD }}
+      EMBEDDING_PROVIDER: ${{ vars.EMBEDDING_PROVIDER }}
     steps:
       - uses: actions/checkout@v7
 

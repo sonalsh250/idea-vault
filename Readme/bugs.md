@@ -718,8 +718,15 @@ Not fixed yet. Suggested:
   without a deploy. So Cerebras can stay configured but sit last in the order. A blank model name,
   an unknown provider or a repeated provider stops start-up with a clear error. The three unused
   OpenRouter settings were removed.
-- Still open: pick and test OpenRouter free models; embeddings (credit or another provider); the
-  scheduled provider canary.
+- Embeddings (branch `fix/bug-013-ai-providers`): the backend can now run the same
+  all-MiniLM-L6-v2 itself (`EMBEDDING_PROVIDER=local`: ONNX via FastEmbed, no API, no credit).
+  A benchmark on GitHub, in the production image capped at Render's 512 MB, measured: backend
+  137 MB, with the model 318 MB, peak 384 MB while embedding 200 ideas; about 2 ms per embedding
+  on 4 CPUs. Its vectors are identical to Hugging Face's (cosine 1.000000 on 10 texts, same
+  search ranking), so stored ideas need no re-embedding. The model is downloaded at image build
+  time and only read from disk at runtime; CI proves the image embeds with networking switched
+  off. Hugging Face stays available as `EMBEDDING_PROVIDER=huggingface`.
+- Still open: pick and test OpenRouter free models; the scheduled provider canary.
 
 **Tested end to end** — to do once fixed (re-run the provider check: every row `ok`).
 **Guarding tests:** `test_openrouter_models_are_read_from_settings`,

@@ -1,5 +1,6 @@
 # The quality gate. Every pull request into main (and every push to main) runs:
-#   backend   – lint + 286 unit/integration tests on throwaway databases (coverage floor)
+#   backend   – lint + 300 unit/integration tests on throwaway databases (coverage floor)
+#               + the production image embeds with its built-in model, offline
 #   frontend  – lint + type-check + 107 unit tests (coverage floor) + production build
 #   e2e       – the whole app in Docker + 4 Playwright journeys and 2 smoke checks
 #   secrets   – gitleaks over the full git history
@@ -48,6 +49,20 @@ jobs:
         env:
           PYTEST_ARGS: -q --cov --cov-report=term --cov-report=xml:coverage.xml --cov-fail-under=68
         run: docker compose -f docker-compose.test.yml run --rm tests
+
+      # BUG-013: Render runs this image with EMBEDDING_PROVIDER=local. Prove the model
+      # is built in and loads with no network, inside Render's free 512 MB.
+      - name: Production image embeds with the built-in model, offline
+        run: |
+          docker build -q -t backend-prod backend
+          docker run --rm --network none --memory=512m --memory-swap=512m \
+            -e EMBEDDING_PROVIDER=local backend-prod python -c "
+          from app.services.embedding_service import generate_embedding, warm_up
+          warm_up()
+          vector = generate_embedding('hello')
+          assert len(vector) == 384, len(vector)
+          print('local embedding ok:', len(vector), 'dimensions')
+          "
 
       - name: Upload coverage report
         if: always()

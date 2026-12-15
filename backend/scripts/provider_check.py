@@ -8,7 +8,8 @@ Run by .github/workflows/provider-check.yml with repository secrets. For every
 endpoint in the app's real failover chains (FAST and STANDARD) it:
     1. fetches the provider's model list (free, no tokens) and checks the model ID is listed;
     2. sends one tiny chat call (max_tokens=1) to see the model actually answers.
-It then sends one embedding call to Hugging Face, and lists the models each provider
+It then makes one embedding with the configured provider (local model or
+Hugging Face), and lists the models each provider
 offers right now (OpenRouter: free ones only) to help pick replacements.
 
 Each failure is labelled: retired model (404), no credit (402), bad key (401/403),
@@ -25,8 +26,8 @@ import sys
 # The deployed app runs with LLM_PROVIDER=openrouter (the multi-provider chain).
 os.environ.setdefault("LLM_PROVIDER", "openrouter")
 # A GitHub Actions variable that is not set arrives as an empty string; drop those
-# so the app's code defaults apply instead of an empty model name.
-for _name in [n for n, v in os.environ.items() if n.startswith("LLM_") and not v]:
+# so the app's code defaults apply instead of an empty value.
+for _name in [n for n, v in os.environ.items() if n.startswith(("LLM_", "EMBEDDING_")) and not v]:
     del os.environ[_name]
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI  # noqa: E402
@@ -156,6 +157,16 @@ def _check_endpoint(endpoint: LLMEndpoint) -> tuple[str, str]:
 
 
 def _check_embeddings() -> str:
+    """Check the embedding provider the app is configured to use (EMBEDDING_PROVIDER)."""
+    if settings.EMBEDDING_PROVIDER == "local":
+        try:
+            from app.services.embedding_service import generate_embedding
+
+            vector = generate_embedding("ping")
+            return f"ok ({len(vector)} dimensions, model run by the backend itself)"
+        except Exception as exc:
+            return f"FAIL, local model: {_scrub(str(exc))}"
+
     if not settings.HUGGINGFACE_API_TOKEN:
         return "FAIL, HUGGINGFACE_API_TOKEN is not set"
     try:
@@ -215,7 +226,7 @@ def main() -> int:
 
     lines += [
         "",
-        f"**Embeddings** (Hugging Face `{_HF_MODEL}`): {embeddings}",
+        f"**Embeddings** ({settings.EMBEDDING_PROVIDER}, `{_HF_MODEL}`): {embeddings}",
         "",
         "**Chat usable per tier** (at least one model answered): "
         + ", ".join(f"{t} {'yes' if ok else 'NO'}" for t, ok in tier_ok.items()),
