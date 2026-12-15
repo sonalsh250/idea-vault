@@ -7,8 +7,17 @@ classifier + topic guardrails, query rewriter, RAG chat, history summarizer, and
 *proposes* edits a human accepts. LLM calls fail over across free providers. Hosted on Render (free
 plan, Docker); monitored with Sentry and Langfuse.
 
-**Current state:** testing, CI, CD and rollback are done (Phases 0–6). **Next: Phase 7 — AI evals**
-(`Readme/pipeline.md` §7).
+**Current state:** testing, CI, CD and rollback are done (Phases 0–6), and the AI providers and
+embeddings are fixed (BUG-013). **Next: Phase 7 — AI evals**, starting with "Before the evals" in
+`Readme/pipeline.md` §7.
+
+**AI setup today:** every chat model and the failover order per tier are Render environment
+settings (`LLM_<PROVIDER>_MODEL_<TIER>`, `LLM_CHAIN_ORDER_<TIER>`), mirrored as GitHub repository
+variables; change models there, not in code. Order: Groq → OpenRouter → Gemini → Cerebras
+(parked on purpose, kept configured). Embeddings run inside the backend
+(`EMBEDDING_PROVIDER=local`, all-MiniLM-L6-v2 built into the image). `provider-check.yml` runs
+daily as a canary: red only when users are affected; parked providers are listed in the
+`PROVIDER_CHECK_PARKED` repository variable.
 
 ## Read only what the task needs
 

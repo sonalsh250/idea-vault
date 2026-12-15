@@ -24,6 +24,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
 | BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
 | BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
+| BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🔴 Open |
 
 ---
 
@@ -932,6 +933,61 @@ Not fixed yet. Suggested:
    appears in any captured log line.
 
 **Tested end to end** — to do once fixed.
+**Guarding test:** to do.
+
+---
+
+## BUG-017 — Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model
+- **Severity:** Medium
+- **Status:** 🔴 Open
+- **Found:** 2026-12-15, reading the production traces in Langfuse after the BUG-013 fix
+- **Where:** `backend/app/ai/query_rewriter.py` (the call with `max_tokens=60`), very likely also
+  `backend/app/ai/history_summarizer.py` (`max_tokens=160`); `backend/app/core/llm_client.py`
+  (an empty answer is not treated as a failure)
+
+**What happens**
+Before searching, the chat rewrites a follow-up such as "tell me more about it" into a full question
+("tell me more about my cooking class idea"), using the conversation so far. In production the
+FAST model now returns an **empty answer** to the rewriter. The Langfuse trace of 2026-12-15
+14:51:55 (`llm-fast`, input "You rewrite the user's…") shows the output `"content": ""`. The
+rewriter then quietly uses the original message, so follow-ups are searched as written ("it"),
+and the search finds the wrong ideas or none.
+
+**Why**
+The BUG-013 fix made Groq `openai/gpt-oss-20b` the FAST first choice (the old non-reasoning
+`llama-3.1-8b-instant` was retired). gpt-oss is a reasoning model: it thinks before it answers, and
+that thinking counts against `max_tokens`. The rewriter allows only 60 tokens and does not pass
+`reasoning_effort`, so the thinking uses up the budget and no answer is left. The intent classifiers
+are not affected: they allow 512 tokens and pass `reasoning_effort="low"`. The history summarizer
+(160 tokens, no `reasoning_effort`) very likely has the same problem; not yet confirmed in a trace.
+
+Two things make it silent:
+- `llm_client` only moves to the next provider on an error or an empty `choices` list. An answer
+  that exists but is empty counts as success, so no backup model is tried.
+- The rewriter and summarizer fall back without a log line or a Sentry report (the charter asks for
+  no silent failure paths).
+
+**Who is affected**
+Every chat user who asks a follow-up that depends on earlier messages, in production, today. The
+chat still answers, so nothing looks broken; the answers are just worse. Long conversations may also
+lose their running summary.
+
+**How it was found**
+Reading the Langfuse traces after the FAST tier moved to gpt-oss-20b (a risk noted when that model
+was chosen for BUG-013).
+
+**Fix**
+Not fixed yet. Suggested:
+1. Give the rewriter and summarizer room to think, as the classifiers do: pass
+   `reasoning_effort="low"` (already stripped for non-reasoning models) and raise `max_tokens`
+   enough for a short reasoning step plus the answer.
+2. Treat an empty answer like a failed one: log it, report it to Sentry, and let the chain try the
+   next provider.
+3. Tests: with a fake FAST model that returns an empty answer, the chain moves on and the fallback
+   is logged; and the rewriter/summarizer calls send `reasoning_effort`. A good first Phase 7 eval:
+   a small set of follow-ups whose rewrite must never be empty.
+
+**Tested end to end** — to do once fixed (a follow-up in the live chat, then its Langfuse trace).
 **Guarding test:** to do.
 
 ---

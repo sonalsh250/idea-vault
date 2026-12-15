@@ -10,7 +10,7 @@ What we built to test, integrate, deploy and verify Idea Vault, **why** each pie
 
 | | |
 |---|---|
-| **Status** | Phases 0–6 done (tests, CI, CD, rollback). **Next: Phase 7 — AI evals** (§7) |
+| **Status** | Phases 0–6 done (tests, CI, CD, rollback); AI providers and embeddings fixed (BUG-013). **Next: Phase 7 — AI evals**, starting with "Before the evals" in §7 |
 | **Hard constraint** | Everything is **free**: free GitHub Actions (public repo), free Render plan, no paid services |
 | **Last updated** | 2026-12-15 |
 
@@ -307,6 +307,22 @@ a weekly cron and by hand with repo secrets, never on PRs from forks and never b
 model-list entry and a 1-token call, plus the embeddings. It is red only when users are affected
 (a tier with no working model, a failing first choice, failing embeddings); a failing backup is a
 warning, and providers parked on purpose (`PROVIDER_CHECK_PARKED`) are reported, never counted.
+
+**Before the evals** (found while fixing BUG-013; do these first)
+- [ ] **One trace per chat message.** Today one message creates 3–4 separate Langfuse traces (route
+  classifier, intent classifier, rewriter, answer), so a bad answer cannot be followed through its
+  steps. Group them under one trace per message (`create_chat_completion` already accepts
+  `trace_id`). This helps debugging and live evals more than sessions do.
+- [ ] **Sessions (optional, smaller).** Langfuse's Sessions and Users pages are empty because the
+  chat's session and user ids are sent as plain metadata (`session_id`, `user_id`). Langfuse
+  builds them from its own names (`langfuse_session_id`, `langfuse_user_id` in the OpenAI
+  integration; check this against the installed SDK version before changing it).
+- [ ] **Fix BUG-017** (the query rewriter, and very likely the summarizer, get an empty answer from
+  the reasoning FAST model). Natural first eval: a follow-up's rewrite must never be empty.
+- [ ] **Canary exit test:** set a GitHub repository variable to a fake model (e.g.
+  `LLM_GROQ_MODEL_FAST=does-not-exist`), run the provider check, expect red, then restore it
+  (GitHub only, never Render).
+- Open bugs that touch AI work: BUG-016 (user text in logs), BUG-017; BUG-012 is unrelated.
 
 **Checklist**
 - [x] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list
