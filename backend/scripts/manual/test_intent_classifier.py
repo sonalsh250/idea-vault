@@ -26,7 +26,7 @@ Switch providers by setting LLM_PROVIDER in .env:
 
 The classifier model is separate from the main generation model:
     Ollama:      LLM_CLASSIFIER_MODEL_OLLAMA      (default: qwen3:4b)
-    OpenRouter:  LLM_CLASSIFIER_MODEL_OPENROUTER  (default: meta-llama/llama-3.2-3b-instruct:free)
+    OpenRouter:  LLM_OPENROUTER_MODEL_FAST        (default: openai/gpt-oss-20b:free)
 """
 
 import asyncio

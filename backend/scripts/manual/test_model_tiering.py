@@ -24,7 +24,6 @@ INTENTS = ["CONVERSATIONAL", "LISTING", "COUNT", "SEMANTIC_SEARCH"]
 print(f"\nProvider  : {llm_config.provider.value}")
 print(f"Primary   : {llm_config.model}")
 print(f"Classifier: {llm_config.classifier_model}")
-print(f"Fallback  : {llm_config.fallback_model or '—'}")
 print()
 print(f"{'Intent':<20} {'Tier':<10} {'Model'}")
 print("-" * 65)

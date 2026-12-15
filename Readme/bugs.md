@@ -20,7 +20,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-010 | Switching collections quickly can show the wrong collection's ideas | Low | 🟢 Fixed |
 | BUG-011 | Backend crashes on start in production after Sentry's 3.0 release | High | 🟢 Fixed |
 | BUG-012 | One-time sign-in and email codes are written in full to the server logs | Low | 🔴 Open |
-| BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🔴 Open |
+| BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🟡 In progress |
 
 ---
 
@@ -648,7 +648,7 @@ comment in `auth.py` at the same time.
 
 ## BUG-013 — Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit
 - **Severity:** High
-- **Status:** 🔴 Open
+- **Status:** 🟡 In progress (owner approved steps 1–2 on 2026-12-15; embeddings and OpenRouter models still open)
 - **Found:** 2026-12-15, first run of the manual provider check (`.github/workflows/provider-check.yml`)
 - **Where:** model names in `backend/app/core/config.py` (Groq, Cerebras) and hardcoded in
   `backend/app/core/llm_config.py` (OpenRouter tier map); embeddings in
@@ -707,8 +707,23 @@ Not fixed yet. Suggested:
 4. Add a test that fails if a tier chain is empty or a model name is blank, and run the provider
    check on a schedule (the Phase 7 provider canary).
 
+**Progress (2026-12-15)**
+- Tested replacements with the provider check: Groq `openai/gpt-oss-20b` answers (FAST works
+  again). Cerebras returns 402 for every model (`qwen-3.8-27b` too), so its account needs payment.
+  The owner keeps the Cerebras key, in case its free tier comes back.
+- Every cloud model name, including OpenRouter's, and the failover order per tier are now
+  environment settings (`LLM_<PROVIDER>_MODEL_<TIER>`, `LLM_CHAIN_ORDER_<TIER>`), changed in Render
+  without a deploy. So Cerebras can stay configured but sit last in the order. A blank model name,
+  an unknown provider or a repeated provider stops start-up with a clear error. The three unused
+  OpenRouter settings were removed.
+- Still open: pick and test OpenRouter free models; embeddings (credit or another provider); the
+  scheduled provider canary.
+
 **Tested end to end** — to do once fixed (re-run the provider check: every row `ok`).
-**Guarding test:** to do.
+**Guarding tests:** `test_openrouter_models_are_read_from_settings`,
+`test_chain_order_is_read_from_settings`, `test_failover_follows_the_configured_order`,
+`test_invalid_chain_order_stops_startup`, `test_blank_model_name_stops_startup` (and the rest of the
+BUG-013 tests in `tests/unit/test_llm_failover.py` and `tests/unit/test_config_and_db_url.py`).
 
 ---
 

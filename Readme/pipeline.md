@@ -12,7 +12,7 @@ What we built to test, integrate, deploy and verify Idea Vault, **why** each pie
 |---|---|
 | **Status** | Phases 0–6 done (tests, CI, CD, rollback). **Next: Phase 7 — AI evals** (§7) |
 | **Hard constraint** | Everything is **free**: free GitHub Actions (public repo), free Render plan, no paid services |
-| **Last updated** | 2026-12-13 |
+| **Last updated** | 2026-12-15 |
 
 ---
 
@@ -69,7 +69,7 @@ limits would make PRs flaky); Alembic before the first destructive schema change
 
 ## 3. What we built, area by area
 
-### 3.1 Backend tests — 265 tests
+### 3.1 Backend tests — 286 tests
 **What.** `pytest` unit tests (no I/O) plus integration tests against real throwaway Postgres 16,
 Redis 7 and Mongo 7 (`docker-compose.test.yml`). Only external boundaries are faked: LLM providers,
 embeddings, Cloudinary, Resend. A network guard fails any test that tries to reach the internet.
@@ -265,8 +265,8 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 
 | Metric | Value | Measured |
 |---|---|---|
-| Backend tests | 265 (unit + integration), ~40 s | 2026-12-13 |
-| Backend coverage | floor **67 %** in CI; last measured 68 % | 2026-12-11 |
+| Backend tests | 286 (unit + integration), ~43 s | 2026-12-15 |
+| Backend coverage | floor **68 %** in CI; last measured 69 % | 2026-12-15 |
 | Frontend tests | 98, ~6 s | 2026-12-13 |
 | Frontend coverage | floors 44 / 40 / 36 / 45 (statements / branches / functions / lines); measured 44.8 % statements | 2026-12-12 |
 | E2E | 4 journeys + 2 smoke, ~7 s, 12/12 over 3 runs | 2026-12-12 |
@@ -307,6 +307,10 @@ configured model ID is gone.
 - [x] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list
   + 1-token call per chain model, plus one embedding call. First run 2026-12-15 found 5 of 6 chat
   models and the embeddings failing → BUG-013
+- [x] Every cloud model name and the failover order per tier are Render env settings
+  (`LLM_<PROVIDER>_MODEL_<TIER>`, `LLM_CHAIN_ORDER_<TIER>`), so a retired model is swapped
+  without a deploy; blank or misspelt values stop start-up. Keep the same values as repository
+  variables so the provider check tests what is deployed
 - [ ] Shared eval setup (runner, two modes, baselines, report)
 - [ ] One suite per existing AI feature, in the order above (intent + guardrails first)
 - [ ] Deterministic eval gating CI
