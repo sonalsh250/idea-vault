@@ -49,7 +49,7 @@ files refer to these IDs.
 
 | # | What happened / what could go wrong | What protects against it now |
 |---|---|---|
-| I-1 | Free LLM model IDs get retired (OpenRouter `:free` → 404; Cerebras models removed); chat silently degrades | Failover unit tests; **provider canary planned in Phase 7** |
+| I-1 | Free LLM model IDs get retired (OpenRouter `:free` → 404; Cerebras models removed); chat silently degrades | Failover unit tests; **daily provider canary** (`provider-check.yml`, BUG-013) |
 | I-2 | In-process embedding model pushed Render over its memory limit | CI builds and starts the real Docker images (E2E job) |
 | I-3 | Hosted Postgres closed idle connections | Test asserts `pool_pre_ping` |
 | I-4 | Topic guardrail false positives and misses | Parametrised guardrail table; **golden-dataset eval in Phase 7** |
@@ -69,7 +69,7 @@ limits would make PRs flaky); Alembic before the first destructive schema change
 
 ## 3. What we built, area by area
 
-### 3.1 Backend tests — 300 tests
+### 3.1 Backend tests — 317 tests
 **What.** `pytest` unit tests (no I/O) plus integration tests against real throwaway Postgres 16,
 Redis 7 and Mongo 7 (`docker-compose.test.yml`). Only external boundaries are faked: LLM providers,
 embeddings, Cloudinary, Resend. A network guard fails any test that tries to reach the internet.
@@ -245,7 +245,7 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 | ID | Risk / gap | Mitigation / next step |
 |---|---|---|
 | R-1 | Atlas `$vectorSearch` can't run in CI | Boundary + ranking tests; real behaviour via the Phase 7 live eval |
-| R-2 | OpenRouter tier models live in code, so a retirement needs a deploy | Provider canary (Phase 7) warns first; consider env overrides |
+| R-2 | OpenRouter tier models live in code, so a retirement needs a deploy | **Resolved:** every model and the chain order are Render env settings; the daily canary warns first |
 | R-3 | No migration tool; a rollback can't undo a schema change | Keep schema changes additive; add Alembic at the first destructive one |
 | R-4 | Free-tier LLM flakiness makes live evals non-deterministic | Live evals non-blocking; the deterministic layer gates PRs |
 | R-6 | Free Render cold starts and slow builds; a single blocked keep-alive ping lets the backend sleep | Long timeouts and retries in `cd.yml`; two independent keep-alive pingers (§3.7) |
@@ -268,7 +268,7 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 
 | Metric | Value | Measured |
 |---|---|---|
-| Backend tests | 300 (unit + integration), ~43 s | 2026-12-15 |
+| Backend tests | 317 (unit + integration), ~43 s | 2026-12-15 |
 | Backend coverage | floor **68 %** in CI; last measured 69.5 % | 2026-12-15 |
 | Frontend tests | 107, ~6 s | 2026-12-15 |
 | Frontend coverage | floors 45 / 40 / 38 / 47 (statements / branches / functions / lines); measured 45.9 % statements | 2026-12-15 |
@@ -303,8 +303,10 @@ retrieval and answers → history summarizer → agent proposals.
 **Design notes.** Datasets live in `backend/tests/evals/` and grow from real misroutes seen in
 Sentry/Langfuse (each production failure becomes a permanent row; no padding). The live layer runs on
 a weekly cron and by hand with repo secrets, never on PRs from forks and never blocking a deploy. The
-**provider canary** calls each provider's model-list endpoint (no tokens used) and fails if any
-configured model ID is gone.
+**provider canary** (built for BUG-013, `provider-check.yml`, daily) checks every chain model's
+model-list entry and a 1-token call, plus the embeddings. It is red only when users are affected
+(a tier with no working model, a failing first choice, failing embeddings); a failing backup is a
+warning, and providers parked on purpose (`PROVIDER_CHECK_PARKED`) are reported, never counted.
 
 **Checklist**
 - [x] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list
@@ -317,5 +319,6 @@ configured model ID is gone.
 - [ ] Shared eval setup (runner, two modes, baselines, report)
 - [ ] One suite per existing AI feature, in the order above (intent + guardrails first)
 - [ ] Deterministic eval gating CI
-- [ ] `evals.yml`: scheduled live eval + provider canary (needs repo secrets)
+- [x] Provider canary: `provider-check.yml` runs daily; red only when users are affected (BUG-013)
+- [ ] `evals.yml`: scheduled live eval (needs repo secrets)
 - **Exit:** first live baseline recorded; canary proven to go red when a model ID is made invalid.

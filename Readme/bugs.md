@@ -20,7 +20,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-010 | Switching collections quickly can show the wrong collection's ideas | Low | 🟢 Fixed |
 | BUG-011 | Backend crashes on start in production after Sentry's 3.0 release | High | 🟢 Fixed |
 | BUG-012 | One-time sign-in and email codes are written in full to the server logs | Low | 🔴 Open |
-| BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🟡 In progress |
+| BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🟢 Fixed |
 | BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
 | BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
 | BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
@@ -651,7 +651,7 @@ comment in `auth.py` at the same time.
 
 ## BUG-013 — Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit
 - **Severity:** High
-- **Status:** 🟡 In progress (owner approved steps 1–2 on 2026-12-15; embeddings and OpenRouter models still open)
+- **Status:** 🟢 Fixed 2026-12-15
 - **Found:** 2026-12-15, first run of the manual provider check (`.github/workflows/provider-check.yml`)
 - **Where:** model names in `backend/app/core/config.py` (Groq, Cerebras) and hardcoded in
   `backend/app/core/llm_config.py` (OpenRouter tier map); embeddings in
@@ -727,10 +727,40 @@ Not fixed yet. Suggested:
   search ranking), so stored ideas need no re-embedding. The model is downloaded at image build
   time and only read from disk at runtime; CI proves the image embeds with networking switched
   off. Hugging Face stays available as `EMBEDDING_PROVIDER=huggingface`.
-- Still open: pick and test OpenRouter free models; the scheduled provider canary.
+- OpenRouter backups, tested with the provider check before going on Render: FAST
+  `nvidia/nemotron-3.5-lightning:free`; STANDARD `nvidia/nemotron-3-ultra-550b-a55b:free` (tool
+  calling listed). `z-ai/glm-5.3:free` was tried first but was rate-limited (429) on two runs.
+- Provider canary: the provider check now runs daily (and by hand). It is red, and GitHub emails,
+  only when users are affected or about to be: a tier with no working model, a failing first
+  choice, or failing embeddings. A failing backup is a warning; providers parked on purpose
+  (`PROVIDER_CHECK_PARKED`, here `cerebras`) are reported, never counted, and the report says
+  when one answers again. The rules live in `backend/scripts/provider_check_rules.py`.
 
-**Tested end to end** — to do once fixed (re-run the provider check: every row `ok`).
-**Guarding tests:** `test_openrouter_models_are_read_from_settings`,
+**Final setup (Render environment and matching GitHub repository variables)**
+
+| Slot | 1st (first choice) | 2nd (backup) | 3rd (parked) |
+|---|---|---|---|
+| FAST | Groq `openai/gpt-oss-20b` | OpenRouter `nvidia/nemotron-3.5-lightning:free` | Cerebras `gpt-oss-120b` (402) |
+| STANDARD | Groq `openai/gpt-oss-120b` | OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` | Cerebras `gpt-oss-120b` (402) |
+| Embeddings | Local `all-MiniLM-L6-v2` (`EMBEDDING_PROVIDER=local`) | – | – |
+
+Known limit: a 1-token call proves a model answers, not that its tool calls work; the agent's
+tool use on the backup is for the Phase 7 evals to measure.
+
+**Tested end to end** (live site and provider check, 2026-12-15)
+
+| Check | Before | After |
+|---|---|---|
+| FAST tier | No model answered (404, 402, 404) | Groq and OpenRouter answer |
+| STANDARD tier | Only Groq answered | Groq and OpenRouter answer |
+| "hi" in the chat | Classifier failed → defaulted to `SEMANTIC_SEARCH` | `CONVERSATIONAL`, answered on FAST by Groq |
+| Saving an idea | Embedding failed (Hugging Face 402) | `Embedding stored … (384 dims)` by the local model |
+| "do I have any ideas about body?" | Search could not embed the question | Found "skincare routine" (no shared words) |
+| Changing a model | Code change + PR + deploy (OpenRouter) | Render environment variable |
+| Provider check | Manual, red whenever anything failed | Daily; red only when users are affected |
+
+**Guarding tests:** `tests/unit/test_provider_check_rules.py` (when the canary goes red),
+`tests/unit/test_embedding_service.py` (local model), `test_openrouter_models_are_read_from_settings`,
 `test_chain_order_is_read_from_settings`, `test_failover_follows_the_configured_order`,
 `test_invalid_chain_order_stops_startup`, `test_blank_model_name_stops_startup` (and the rest of the
 BUG-013 tests in `tests/unit/test_llm_failover.py` and `tests/unit/test_config_and_db_url.py`).

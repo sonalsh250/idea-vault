@@ -1,4 +1,4 @@
-# Provider check: are the AI models the app uses still reachable?
+# Provider canary: are the AI models the app uses still working?
 #
 # For every model in the app's real failover chains (FAST and STANDARD), it fetches
 # the provider's model list (free) and sends one 1-token chat call, then makes one
@@ -6,15 +6,23 @@
 # is labelled (retired model, no credit, bad key, rate limited). The report appears in
 # the run summary; key values are never printed. Logic: backend/scripts/provider_check.py.
 #
-# Manual only for now; it will become the scheduled provider canary (pipeline.md §7).
+# Runs daily and by hand. Red (and GitHub emails) only when users are affected or about
+# to be: a tier with no working model, a failing first choice, or failing embeddings.
+# A failing backup is a warning. Providers parked on purpose are listed in the
+# PROVIDER_CHECK_PARKED repository variable (e.g. "cerebras"): reported, never counted,
+# and the report says when one answers again. Rules: backend/scripts/provider_check_rules.py.
+#
 # Needs repository secrets OPENROUTER_API_KEY, GROQ_API_KEY, CEREBRAS_API_KEY and
 # HUGGINGFACE_API_TOKEN. Every LLM_* value and EMBEDDING_PROVIDER set on Render must
 # also be set here as a repository variable with the same value, so this checks
 # what is deployed, not the code default. A variable that is not set uses the default.
-# Runs only by hand (workflow_dispatch), so pull requests never see these secrets.
+# Never runs on pull requests, so they never see these secrets. GitHub pauses scheduled
+# workflows in a repo with no activity for 60 days (any commit restarts them).
 name: Provider check
 
 on:
+  schedule:
+    - cron: "30 5 * * *" # daily, 05:30 UTC
   workflow_dispatch:
 
 permissions:
@@ -46,6 +54,7 @@ jobs:
       LLM_CHAIN_ORDER_FAST: ${{ vars.LLM_CHAIN_ORDER_FAST }}
       LLM_CHAIN_ORDER_STANDARD: ${{ vars.LLM_CHAIN_ORDER_STANDARD }}
       EMBEDDING_PROVIDER: ${{ vars.EMBEDDING_PROVIDER }}
+      PROVIDER_CHECK_PARKED: ${{ vars.PROVIDER_CHECK_PARKED }}
     steps:
       - uses: actions/checkout@v7
 
@@ -58,5 +67,5 @@ jobs:
       - name: Install backend dependencies
         run: pip install --quiet -r requirements.txt
 
-      - name: Check every configured model and embeddings
+      - name: Check every model in the chains and the embeddings
         run: python -m scripts.provider_check
