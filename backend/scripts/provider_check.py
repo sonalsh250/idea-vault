@@ -8,7 +8,8 @@ Run by .github/workflows/provider-check.yml with repository secrets. For every
 endpoint in the app's real failover chains (FAST and STANDARD) it:
     1. fetches the provider's model list (free, no tokens) and checks the model ID is listed;
     2. sends one tiny chat call (max_tokens=1) to see the model actually answers.
-It then sends one embedding call to Hugging Face.
+It then sends one embedding call to Hugging Face, and lists the models each provider
+offers right now (OpenRouter: free ones only) to help pick replacements.
 
 Each failure is labelled: retired model (404), no credit (402), bad key (401/403),
 rate limited (429), provider error (5xx) or network error. Key values are never
@@ -70,6 +71,61 @@ def _describe_error(exc: Exception) -> str:
     return f"{type(exc).__name__}: {_scrub(str(exc))}"
 
 
+# Model list per provider, fetched once: a list of model objects, or the error.
+_MODEL_LISTS: dict[str, list | Exception] = {}
+
+
+def _model_list(endpoint: LLMEndpoint, client: OpenAI) -> list | Exception:
+    if endpoint.provider not in _MODEL_LISTS:
+        try:
+            _MODEL_LISTS[endpoint.provider] = list(client.models.list())
+        except Exception as exc:  # report every failure, never stop the check
+            _MODEL_LISTS[endpoint.provider] = exc
+    return _MODEL_LISTS[endpoint.provider]
+
+
+def _extra(model: object, name: str) -> object:
+    """Read a provider-specific field (e.g. OpenRouter's pricing) from a model object."""
+    value = getattr(model, name, None)
+    if value is None:
+        value = (getattr(model, "model_extra", None) or {}).get(name)
+    return value
+
+
+def _is_free_openrouter(model: object) -> bool:
+    pricing = _extra(model, "pricing") or {}
+    if not isinstance(pricing, dict):
+        pricing = getattr(pricing, "__dict__", {})
+    zero = {"0", "0.0", 0, 0.0}
+    return model.id.endswith(":free") or (
+        pricing.get("prompt") in zero and pricing.get("completion") in zero
+    )
+
+
+def _available_models_lines() -> list[str]:
+    """Report section: the models each provider offers this key right now."""
+    lines = ["### Models available now", ""]
+    for provider, models in sorted(_MODEL_LISTS.items()):
+        if isinstance(models, Exception):
+            lines += [f"**{provider}**: could not fetch the list ({_describe_error(models)})", ""]
+            continue
+        if provider == "openrouter":
+            # OpenRouter lists hundreds of paid models; show only the free ones.
+            models = [m for m in models if _is_free_openrouter(m)]
+            title = f"**openrouter** ({len(models)} free models; *tools* = supports tool calling)"
+        else:
+            title = (
+                f"**{provider}** ({len(models)} models; the list does not say which are free, "
+                "so a listed model can still answer 402)"
+            )
+        names = []
+        for m in sorted(models, key=lambda m: m.id):
+            params = _extra(m, "supported_parameters") or []
+            names.append(f"`{m.id}`" + (" *tools*" if "tools" in params else ""))
+        lines += [title, "", ", ".join(names) if names else "(none)", ""]
+    return lines
+
+
 def _check_endpoint(endpoint: LLMEndpoint) -> tuple[str, str]:
     """Return (listed, call) results for one endpoint."""
     client = OpenAI(
@@ -80,11 +136,11 @@ def _check_endpoint(endpoint: LLMEndpoint) -> tuple[str, str]:
         max_retries=0,
     )
 
-    try:
-        ids = {m.id for m in client.models.list()}
-        listed = "yes" if endpoint.model in ids else "NO, not in the model list"
-    except Exception as exc:  # report every failure, never stop the check
-        listed = f"FAIL, {_describe_error(exc)}"
+    models = _model_list(endpoint, client)
+    if isinstance(models, Exception):
+        listed = f"FAIL, {_describe_error(models)}"
+    else:
+        listed = "yes" if endpoint.model in {m.id for m in models} else "NO, not in the model list"
 
     try:
         client.chat.completions.create(
@@ -165,7 +221,9 @@ def main() -> int:
         + ", ".join(f"{t} {'yes' if ok else 'NO'}" for t, ok in tier_ok.items()),
         "",
         "Result: " + ("some checks failed, see the rows marked FAIL or NO." if failed else "all checks passed."),
+        "",
     ]
+    lines += _available_models_lines()
 
     report = "\n".join(lines)
     print(report)
