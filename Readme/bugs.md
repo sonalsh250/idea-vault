@@ -22,7 +22,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-012 | One-time sign-in and email codes are written in full to the server logs | Low | 🔴 Open |
 | BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🟡 In progress |
 | BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
-| BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟡 Fix in PR |
+| BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
 
 ---
 
@@ -802,7 +802,7 @@ the rule is: a visitor's browser must only ever open our own domain.
 
 ## BUG-015 — Forgot password, reset password and "resend verification email" call a Docker-only address in production
 - **Severity:** High
-- **Status:** 🟡 Fix approved and in a PR, 2026-12-15 (not yet deployed or tried on the live site)
+- **Status:** 🟢 Fixed 2026-12-15
 - **Found:** 2026-12-15, while checking every place the backend address is used (BUG-014)
 - **Where:** `frontend/app/api/auth/forgot-password/route.ts`, `reset-password/route.ts` and
   `resend-verification/route.ts` (line 3 of each)
@@ -832,8 +832,14 @@ The three routes now find the backend with the shared `INTERNAL_API()` helper fr
 other route uses, and call `/auth/<route>` on it. `BACKEND_URL` is no longer read anywhere in the
 frontend. Nothing needs to change on Render: `INTERNAL_API_URL` is already set there.
 
-**Tested end to end** — to do after deploy: on the live site, "Forgot password" should send the email
-and "Resend verification email" should succeed.
+**Tested end to end** (live site, 2026-12-15, after deploy)
+
+| Check | Before | After |
+|---|---|---|
+| Frontend route calls | `http://backend:8000/api/auth/…` (Docker-only, fails on Render) | `INTERNAL_API_URL` + `/auth/…` |
+| "Forgot password" email | Most likely never sent | Arrived |
+| Reset link → new password → log in | – | Worked |
+| "Resend verification email" | – | Not tried live yet; covered by the route tests |
 
 **Guarding tests** (`frontend/tests/api/auth-routes.test.ts`, one set per route; 6 of the 9 failed on
 the old code): "calls the backend at INTERNAL_API_URL and forwards the body", "ignores the old
