@@ -7,7 +7,7 @@ sqlalchemy>=2.0.0
 asyncpg>=0.29.0            # async PostgreSQL driver
 greenlet>=3.0.0            # required by SQLAlchemy async engine
 motor>=3.4.0               # async MongoDB driver
-redis>=5.0.0               # async Redis client (redis.asyncio)
+redis>=8.2.0               # async Redis client (redis.asyncio)
 
 # Pydantic & settings
 pydantic>=2.0.0
