@@ -1,27 +1,33 @@
 """
 Embedding service — abstraction layer for text-to-vector conversion.
 
-Uses Hugging Face Inference Providers via the official `huggingface_hub`
-client so the backend does not load any local embedding model into memory.
+One model, sentence-transformers/all-MiniLM-L6-v2 (384 dimensions), from one of
+two providers chosen by EMBEDDING_PROVIDER:
 
-The abstraction allows swapping providers in the future by:
-  1. Adding a new provider to EmbeddingProvider enum
-  2. Implementing generate_embedding() for that provider
-  3. Changing EMBEDDING_PROVIDER in .env
+  local        the backend runs the model itself: ONNX via FastEmbed, no PyTorch.
+               About 140 MB of RAM once loaded and a few milliseconds per text.
+               Loaded once at startup (warm_up) with one thread to keep memory low.
+  huggingface  Hugging Face's Inference API (needs HUGGINGFACE_API_TOKEN and credit).
+
+Both give identical vectors (benchmark for BUG-013: cosine 1.000000), so
+switching providers needs no re-embedding of stored ideas.
 """
 
+import logging
 from functools import lru_cache
+from typing import Any
 
 from huggingface_hub import InferenceClient
 
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 
 class EmbeddingProvider(str):
-    """Supported embedding providers."""
+    """Supported embedding providers (validated in app.core.config)."""
+    LOCAL = "local"
     HUGGINGFACE = "huggingface"
-    # COHERE = "cohere"  # ready for future use
-    # OPENAI = "openai"  # ready for future use
 
 
 _HF_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
@@ -47,13 +53,46 @@ def get_huggingface_client() -> InferenceClient:
     )
 
 
+@lru_cache(maxsize=1)
+def get_local_model() -> Any:
+    """Load the local ONNX model once and cache it.
+
+    With EMBEDDING_MODEL_DIR set (the Docker image), the model was downloaded at
+    build time and is only read from disk, so startup never depends on Hugging
+    Face being reachable. FastEmbed is imported here so the huggingface provider
+    never loads it.
+    """
+    from fastembed import TextEmbedding  # noqa: PLC0415
+
+    model_dir = settings.EMBEDDING_MODEL_DIR or None
+    model = TextEmbedding(
+        _HF_MODEL,
+        cache_dir=model_dir,
+        threads=1,
+        local_files_only=model_dir is not None,
+    )
+    logger.info("[embedding] local model loaded: %s", _HF_MODEL)
+    return model
+
+
+def warm_up() -> None:
+    """Load the local model at startup, so the first save or search is not slowed
+    down and a missing model fails the deploy instead of the first user request."""
+    if settings.EMBEDDING_PROVIDER == EmbeddingProvider.LOCAL:
+        get_local_model()
+
+
 def generate_embedding(text: str) -> list[float]:
     """
-    Convert text into a vector embedding using Hugging Face Inference Providers.
+    Convert text into a vector embedding with the configured provider.
 
-    Returns a list of 384 floats representing the semantic meaning of the text.
-    Uses the sentence-transformers all-MiniLM-L6-v2 model.
+    Returns a list of 384 plain Python floats representing the semantic meaning
+    of the text (sentence-transformers/all-MiniLM-L6-v2).
     """
+    if settings.EMBEDDING_PROVIDER == EmbeddingProvider.LOCAL:
+        vector = next(iter(get_local_model().embed([text])))
+        return [float(x) for x in vector]
+
     client = get_huggingface_client()
     embedding = client.feature_extraction(text, model=_HF_MODEL)
     return embedding.tolist() if hasattr(embedding, "tolist") else list(embedding)

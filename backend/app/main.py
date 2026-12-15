@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 import sys
@@ -36,6 +37,7 @@ from app.core.sentry import init_sentry
 from app.db.postgres import init_db
 from app.db.mongodb import close_mongo_connection, connect_to_mongo
 from app.db.redis import close_redis_connection, connect_to_redis
+from app.services.embedding_service import warm_up as warm_up_embeddings
 
 # Import SQLAlchemy models so they are registered with Base before create_all
 # Only PostgreSQL models — ideas are stored in MongoDB, not here
@@ -63,6 +65,11 @@ async def lifespan(app: FastAPI):
         settings.EMAIL_OVERRIDE_TO or "(none — emails sent to real recipients)",
     )
     _app_log.info("Resend API key set: %s", bool(settings.RESEND_API_KEY))
+
+    # Load the local embedding model now (no-op for the Hugging Face provider),
+    # off the event loop, so a missing model fails the deploy, not a user request.
+    _app_log.info("Embedding provider: %s", settings.EMBEDDING_PROVIDER)
+    await asyncio.to_thread(warm_up_embeddings)
 
     yield
     # Flush any buffered Langfuse events so nothing is lost on shutdown.

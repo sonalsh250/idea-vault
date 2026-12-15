@@ -12,6 +12,17 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Local embedding model for EMBEDDING_PROVIDER=local (BUG-013), downloaded at build
+# time so the running backend only reads it from disk (~90 MB). Outside /app so the
+# compose files' code mount does not hide it. Builds behind a network that blocks
+# Hugging Face skip it with --build-arg EMBEDDING_MODEL_PREFETCH=false (the compose
+# files do); those must then use EMBEDDING_PROVIDER=huggingface.
+ARG EMBEDDING_MODEL_PREFETCH=true
+ENV EMBEDDING_MODEL_DIR=/opt/models
+RUN if [ "$EMBEDDING_MODEL_PREFETCH" = "true" ]; then \
+      python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2', cache_dir='/opt/models')"; \
+    fi
+
 # Copy application code
 COPY . .
 

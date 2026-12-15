@@ -122,6 +122,20 @@ def test_blank_model_name_stops_startup(field):
         Settings(_env_file=None, **{field: "   "})
 
 
+# ── Embedding provider (BUG-013: local model as well as Hugging Face) ─────────
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("local", "local"), (" Local ", "local"), ("huggingface", "huggingface")]
+)
+def test_embedding_provider_accepts_known_names(raw, expected):
+    assert Settings(_env_file=None, EMBEDDING_PROVIDER=raw).EMBEDDING_PROVIDER == expected
+
+
+@pytest.mark.parametrize("raw", ["", "openai", "hugging face"])
+def test_unknown_embedding_provider_stops_startup(raw):
+    with pytest.raises(ValidationError, match="EMBEDDING_PROVIDER"):
+        Settings(_env_file=None, EMBEDDING_PROVIDER=raw)
+
+
 # ── Postgres URL normalisation ──────────────────────────────────────────────
 def test_neon_url_is_normalised_for_asyncpg():
     url, connect_args = postgres._build_engine_url(

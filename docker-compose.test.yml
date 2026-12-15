@@ -39,7 +39,11 @@ services:
       retries: 30
 
   tests:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        # Skip the embedding model download (BUG-013); these stacks use EMBEDDING_PROVIDER=huggingface or fakes.
+        EMBEDDING_MODEL_PREFETCH: "false"
     working_dir: /app
     volumes:
       - ./backend:/app

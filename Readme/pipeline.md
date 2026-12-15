@@ -69,7 +69,7 @@ limits would make PRs flaky); Alembic before the first destructive schema change
 
 ## 3. What we built, area by area
 
-### 3.1 Backend tests — 286 tests
+### 3.1 Backend tests — 300 tests
 **What.** `pytest` unit tests (no I/O) plus integration tests against real throwaway Postgres 16,
 Redis 7 and Mongo 7 (`docker-compose.test.yml`). Only external boundaries are faked: LLM providers,
 embeddings, Cloudinary, Resend. A network guard fails any test that tries to reach the internet.
@@ -268,8 +268,8 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 
 | Metric | Value | Measured |
 |---|---|---|
-| Backend tests | 286 (unit + integration), ~43 s | 2026-12-15 |
-| Backend coverage | floor **68 %** in CI; last measured 69 % | 2026-12-15 |
+| Backend tests | 300 (unit + integration), ~43 s | 2026-12-15 |
+| Backend coverage | floor **68 %** in CI; last measured 69.5 % | 2026-12-15 |
 | Frontend tests | 107, ~6 s | 2026-12-15 |
 | Frontend coverage | floors 45 / 40 / 38 / 47 (statements / branches / functions / lines); measured 45.9 % statements | 2026-12-15 |
 | E2E | 4 journeys + 2 smoke, ~7 s, 12/12 over 3 runs | 2026-12-12 |
