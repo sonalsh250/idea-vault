@@ -8,8 +8,9 @@
 #
 # Manual only for now; it will become the scheduled provider canary (pipeline.md §7).
 # Needs repository secrets OPENROUTER_API_KEY, GROQ_API_KEY, CEREBRAS_API_KEY and
-# HUGGINGFACE_API_TOKEN. If Render overrides any LLM_* model setting, add the same
-# value as a repository variable so this checks the deployed model, not the default.
+# HUGGINGFACE_API_TOKEN. Every LLM_* model or chain-order value set on Render must
+# also be set here as a repository variable with the same value, so this checks
+# what is deployed, not the code default. A variable that is not set uses the default.
 # Runs only by hand (workflow_dispatch), so pull requests never see these secrets.
 name: Provider check
 
@@ -40,6 +41,10 @@ jobs:
       LLM_CEREBRAS_MODEL_STANDARD: ${{ vars.LLM_CEREBRAS_MODEL_STANDARD }}
       LLM_GROQ_MODEL_FAST: ${{ vars.LLM_GROQ_MODEL_FAST }}
       LLM_GROQ_MODEL_STANDARD: ${{ vars.LLM_GROQ_MODEL_STANDARD }}
+      LLM_OPENROUTER_MODEL_FAST: ${{ vars.LLM_OPENROUTER_MODEL_FAST }}
+      LLM_OPENROUTER_MODEL_STANDARD: ${{ vars.LLM_OPENROUTER_MODEL_STANDARD }}
+      LLM_CHAIN_ORDER_FAST: ${{ vars.LLM_CHAIN_ORDER_FAST }}
+      LLM_CHAIN_ORDER_STANDARD: ${{ vars.LLM_CHAIN_ORDER_STANDARD }}
     steps:
       - uses: actions/checkout@v7
 

@@ -5,6 +5,8 @@ import cloudinary
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+# Cloud providers that can appear in LLM_CHAIN_ORDER_* (see app/core/llm_client.py).
+LLM_CHAIN_PROVIDERS = ("cerebras", "groq", "openrouter")
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -99,17 +101,12 @@ class Settings(BaseSettings):
     # Inside Docker:          http://host.docker.internal:11434/v1
     LLM_OLLAMA_BASE_URL: str = "http://localhost:11434/v1"
     LLM_OLLAMA_MODEL: str = "qwen3:14b"
-    LLM_OPENROUTER_MODEL: str = "google/gemma-4-31b-it:free"
-    # Fallback used automatically when the primary model is rate-limited (429).
-    # gpt-oss-120b is a 117B MoE model — low latency (5.1B active params) + native CoT.
-    LLM_OPENROUTER_FALLBACK_MODEL: str = "openai/gpt-oss-120b:free"
 
     # Embeddings — HuggingFace Inference API (zero memory footprint on server)
     EMBEDDING_PROVIDER: str = "huggingface"
     HUGGINGFACE_API_TOKEN: str = ""
     # Fast/small models used exclusively for intent classification (cheap, low-latency).
     LLM_CLASSIFIER_MODEL_OLLAMA: str = "qwen3:4b"
-    LLM_CLASSIFIER_MODEL_OPENROUTER: str = "openai/gpt-oss-20b:free"
     LLM_OPENAI_MODEL: str = "gpt-4o-mini"
     LLM_ANTHROPIC_MODEL: str = "claude-3-5-haiku-20241022"
     OPENROUTER_API_KEY: str = ""
@@ -117,8 +114,8 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
 
     # Cross-provider LLM failover (all free tiers, all OpenAI-compatible).
-    # When LLM_PROVIDER=openrouter, generation/classifier calls try
-    # Cerebras → Groq → OpenRouter in order, spilling over on rate-limit/5xx.
+    # When LLM_PROVIDER=openrouter, generation/classifier calls try the providers
+    # in LLM_CHAIN_ORDER_* order, spilling over on rate-limit/5xx/retired model.
     # Each provider is a separate account = a separate rate-limit bucket, so
     # capacity stacks. Only providers whose API key is set are included, so this
     # is safe to enable incrementally (set one key, or all three).
@@ -138,6 +135,50 @@ class Settings(BaseSettings):
     # exist too but "may be discontinued on short notice", so we avoid them.)
     LLM_CEREBRAS_MODEL_STANDARD: str = "gpt-oss-120b"
     LLM_CEREBRAS_MODEL_FAST: str = "gpt-oss-120b"
+    LLM_OPENROUTER_MODEL_STANDARD: str = "openai/gpt-oss-120b:free"
+    LLM_OPENROUTER_MODEL_FAST: str = "openai/gpt-oss-20b:free"
+    # Failover order per tier: comma-separated names from cerebras, groq, openrouter.
+    # A provider left out is not used; one without an API key is skipped.
+    LLM_CHAIN_ORDER_STANDARD: Annotated[list[str], NoDecode] = ["cerebras", "groq", "openrouter"]
+    LLM_CHAIN_ORDER_FAST: Annotated[list[str], NoDecode] = ["groq", "cerebras", "openrouter"]
+
+    # Free models are retired or turned paid without notice, so every cloud model
+    # name and the failover order are set in Render's environment (no deploy needed).
+    # A blank or misspelt value stops startup with a clear error instead of
+    # silently running with a broken chain.
+    @field_validator(
+        "LLM_GROQ_MODEL_STANDARD",
+        "LLM_GROQ_MODEL_FAST",
+        "LLM_CEREBRAS_MODEL_STANDARD",
+        "LLM_CEREBRAS_MODEL_FAST",
+        "LLM_OPENROUTER_MODEL_STANDARD",
+        "LLM_OPENROUTER_MODEL_FAST",
+    )
+    @classmethod
+    def require_model_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("model name must not be blank")
+        return v
+
+    @field_validator("LLM_CHAIN_ORDER_STANDARD", "LLM_CHAIN_ORDER_FAST", mode="before")
+    @classmethod
+    def parse_chain_order(cls, v: object) -> object:
+        if isinstance(v, str):
+            return [name.strip().lower() for name in v.split(",") if name.strip()]
+        return v
+
+    @field_validator("LLM_CHAIN_ORDER_STANDARD", "LLM_CHAIN_ORDER_FAST")
+    @classmethod
+    def validate_chain_order(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise ValueError("needs at least one provider: cerebras, groq or openrouter")
+        unknown = [name for name in v if name not in LLM_CHAIN_PROVIDERS]
+        if unknown:
+            raise ValueError(f"unknown provider(s) {unknown}; use cerebras, groq or openrouter, comma-separated")
+        if len(set(v)) != len(v):
+            raise ValueError("a provider is listed more than once")
+        return v
 
     # Cloudinary — image storage
     CLOUDINARY_CLOUD_NAME: str = ""

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.db import postgres
@@ -63,6 +64,62 @@ def test_allowed_origins_from_a_dotenv_file(tmp_path, monkeypatch):
     assert Settings(_env_file=env_file).ALLOWED_ORIGINS == ["https://a.com", "https://b.com"]
     env_file.write_text("ALLOWED_ORIGINS=https://a.com,https://b.com\n")
     assert Settings(_env_file=env_file).ALLOWED_ORIGINS == ["https://a.com", "https://b.com"]
+
+
+# ── LLM model names and failover order (BUG-013: set on Render, no deploy) ──
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("groq,openrouter,cerebras", ["groq", "openrouter", "cerebras"]),
+        (" Groq , OPENROUTER ,cerebras ", ["groq", "openrouter", "cerebras"]),
+        ("groq,openrouter", ["groq", "openrouter"]),
+        (["groq", "cerebras"], ["groq", "cerebras"]),
+    ],
+)
+def test_chain_order_accepts_comma_separated_provider_names(raw, expected):
+    assert Settings(_env_file=None, LLM_CHAIN_ORDER_FAST=raw).LLM_CHAIN_ORDER_FAST == expected
+
+
+def test_chain_order_from_environment(monkeypatch):
+    monkeypatch.setenv("LLM_CHAIN_ORDER_STANDARD", "groq,openrouter,cerebras")
+    assert Settings(_env_file=None).LLM_CHAIN_ORDER_STANDARD == ["groq", "openrouter", "cerebras"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["", " , ", "groq,openai", "groq,groq,cerebras", "groq;cerebras"],
+    ids=["empty", "only-commas", "unknown-provider", "duplicate", "wrong-separator"],
+)
+def test_invalid_chain_order_stops_startup(raw):
+    # Fail fast with a clear message, like an invalid LLM_PROVIDER, instead of
+    # silently running with no or the wrong providers.
+    with pytest.raises(ValidationError, match="LLM_CHAIN_ORDER_FAST"):
+        Settings(_env_file=None, LLM_CHAIN_ORDER_FAST=raw)
+
+
+def test_model_names_are_trimmed(monkeypatch):
+    # A value pasted into Render's dashboard can carry stray spaces or a newline.
+    monkeypatch.setenv("LLM_GROQ_MODEL_FAST", "  openai/gpt-oss-20b \n")
+    monkeypatch.setenv("LLM_OPENROUTER_MODEL_STANDARD", " vendor/model:free ")
+    settings = Settings(_env_file=None)
+    assert settings.LLM_GROQ_MODEL_FAST == "openai/gpt-oss-20b"
+    assert settings.LLM_OPENROUTER_MODEL_STANDARD == "vendor/model:free"
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "LLM_GROQ_MODEL_FAST",
+        "LLM_GROQ_MODEL_STANDARD",
+        "LLM_CEREBRAS_MODEL_FAST",
+        "LLM_CEREBRAS_MODEL_STANDARD",
+        "LLM_OPENROUTER_MODEL_FAST",
+        "LLM_OPENROUTER_MODEL_STANDARD",
+    ],
+)
+def test_blank_model_name_stops_startup(field):
+    with pytest.raises(ValidationError, match=field):
+        Settings(_env_file=None, **{field: "   "})
 
 
 # ── Postgres URL normalisation ──────────────────────────────────────────────

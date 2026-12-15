@@ -41,7 +41,42 @@ def test_each_provider_uses_its_tier_specific_model():
     fast = {ep.provider: ep.model for ep in llm_client._resolve_chain(ModelTier.FAST)}
     assert fast["groq"] == settings.LLM_GROQ_MODEL_FAST
     assert fast["cerebras"] == settings.LLM_CEREBRAS_MODEL_FAST
-    assert fast["openrouter"] == llm_config.model_for_tier(ModelTier.FAST)
+    assert fast["openrouter"] == settings.LLM_OPENROUTER_MODEL_FAST
+    standard = {ep.provider: ep.model for ep in llm_client._resolve_chain(ModelTier.STANDARD)}
+    assert standard["groq"] == settings.LLM_GROQ_MODEL_STANDARD
+    assert standard["cerebras"] == settings.LLM_CEREBRAS_MODEL_STANDARD
+    assert standard["openrouter"] == settings.LLM_OPENROUTER_MODEL_STANDARD
+
+
+# BUG-013: model names and chain order are set in Render's environment, so a
+# retired or now-paid model can be swapped without a code change or deploy.
+def test_openrouter_models_are_read_from_settings(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_OPENROUTER_MODEL_FAST", "vendor/fast-model:free")
+    monkeypatch.setattr(settings, "LLM_OPENROUTER_MODEL_STANDARD", "vendor/big-model:free")
+    fast = {ep.provider: ep.model for ep in llm_client._resolve_chain(ModelTier.FAST)}
+    standard = {ep.provider: ep.model for ep in llm_client._resolve_chain(ModelTier.STANDARD)}
+    assert fast["openrouter"] == "vendor/fast-model:free"
+    assert standard["openrouter"] == "vendor/big-model:free"
+
+
+def test_chain_order_is_read_from_settings(monkeypatch):
+    # Keeps a failing provider (e.g. Cerebras asking for payment) as the last backup.
+    monkeypatch.setattr(settings, "LLM_CHAIN_ORDER_STANDARD", ["groq", "openrouter", "cerebras"])
+    monkeypatch.setattr(settings, "LLM_CHAIN_ORDER_FAST", ["openrouter", "groq", "cerebras"])
+    assert _providers(ModelTier.STANDARD) == ["groq", "openrouter", "cerebras"]
+    assert _providers(ModelTier.FAST) == ["openrouter", "groq", "cerebras"]
+
+
+def test_provider_left_out_of_the_order_is_not_used(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_CHAIN_ORDER_FAST", ["groq", "openrouter"])
+    assert _providers(ModelTier.FAST) == ["groq", "openrouter"]
+
+
+async def test_failover_follows_the_configured_order(fake_llm, monkeypatch):
+    monkeypatch.setattr(settings, "LLM_CHAIN_ORDER_STANDARD", ["groq", "openrouter", "cerebras"])
+    fake_llm.script("groq", not_found_error())
+    await llm_client.create_chat_completion(MESSAGES, tier=ModelTier.STANDARD)
+    assert fake_llm.providers_called() == ["groq", "openrouter"]
 
 
 def test_provider_without_api_key_is_left_out_of_the_chain(monkeypatch):

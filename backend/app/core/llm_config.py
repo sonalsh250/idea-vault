@@ -83,7 +83,7 @@ class LLMConfig:
         """Primary model identifier as expected by the provider."""
         return {
             LLMProvider.ollama: settings.LLM_OLLAMA_MODEL,
-            LLMProvider.openrouter: settings.LLM_OPENROUTER_MODEL,
+            LLMProvider.openrouter: settings.LLM_OPENROUTER_MODEL_STANDARD,
             LLMProvider.openai: settings.LLM_OPENAI_MODEL,
             LLMProvider.anthropic: settings.LLM_ANTHROPIC_MODEL,
         }[self.provider]
@@ -97,7 +97,7 @@ class LLMConfig:
         """
         return {
             LLMProvider.ollama: settings.LLM_CLASSIFIER_MODEL_OLLAMA,
-            LLMProvider.openrouter: settings.LLM_CLASSIFIER_MODEL_OPENROUTER,
+            LLMProvider.openrouter: settings.LLM_OPENROUTER_MODEL_FAST,
             LLMProvider.openai: settings.LLM_CLASSIFIER_MODEL_OLLAMA,      # reuse field as sane default
             LLMProvider.anthropic: settings.LLM_CLASSIFIER_MODEL_OLLAMA,   # reuse field as sane default
         }[self.provider]
@@ -109,22 +109,16 @@ class LLMConfig:
         Falls back to the configured primary model for providers not in the
         tier map (openai, anthropic) so they degrade gracefully.
         """
+        if self.provider is LLMProvider.openrouter:
+            # Read from settings at call time so Render env changes apply.
+            if tier is ModelTier.FAST:
+                return settings.LLM_OPENROUTER_MODEL_FAST
+            return settings.LLM_OPENROUTER_MODEL_STANDARD
         provider_map = _MODEL_TIER_MAP.get(self.provider)
         if provider_map is None:
             # Provider not in tier map — use the primary model for everything.
             return self.model
         return provider_map[tier]
-
-    @property
-    def fallback_model(self) -> str | None:
-        """
-        Fallback model used when the primary is rate-limited (429).
-        Only defined for OpenRouter — other providers handle fallback differently.
-        None means no fallback is configured for this provider.
-        """
-        if self.provider == LLMProvider.openrouter:
-            return settings.LLM_OPENROUTER_FALLBACK_MODEL
-        return None
 
     @property
     def api_key(self) -> str:
@@ -164,18 +158,15 @@ llm_config = LLMConfig()
 
 # ── Tier → model map ──────────────────────────────────────────────────────────
 #
-# Maps (provider, tier) → model string.
+# Maps (provider, tier) → model string for local Ollama.
 # FAST:     smallest model sufficient for the task (formatting, simple answers).
 # STANDARD: larger model needed to reason over idea content.
+# OpenRouter's models come from settings (LLM_OPENROUTER_MODEL_*), like Groq and
+# Cerebras, so they can be changed in Render without a deploy. STANDARD is the
+# agent (tool-calling) tier: pick models that support tool calling (Gemma's tool
+# calls did not work in practice).
 
 _MODEL_TIER_MAP: dict[LLMProvider, dict[ModelTier, str]] = {
-    LLMProvider.openrouter: {
-        ModelTier.FAST:     "openai/gpt-oss-20b:free",
-        # STANDARD is the agent (tool-calling) tier. Gemma has no real tool-call
-        # support, so use gpt-oss which does — keeping the whole STANDARD tier
-        # tool-capable across Cerebras / Groq / OpenRouter.
-        ModelTier.STANDARD: "openai/gpt-oss-120b:free",
-    },
     LLMProvider.ollama: {
         ModelTier.FAST:     "qwen3:4b",   # already pulled; thinking overhead is negligible for simple tasks
         ModelTier.STANDARD: "qwen3:14b",

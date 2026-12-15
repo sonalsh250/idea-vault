@@ -8,10 +8,11 @@ ordered failover CHAIN of endpoints per model tier and walks it until one
 succeeds, so a 429 / 5xx on one free provider transparently spills over to the
 next.
 
-Ordering (Cerebras → Groq → OpenRouter) puts the fastest, most generous free
-tiers first and keeps OpenRouter as the broad backstop. Because each provider is
-a separate account, their rate limits are independent buckets — so total free
-capacity stacks instead of sharing one ceiling.
+The default order (Cerebras → Groq → OpenRouter) puts the fastest, most generous
+free tiers first and keeps OpenRouter as the broad backstop; the order and the
+models are set per tier in the environment (LLM_CHAIN_ORDER_*, LLM_*_MODEL_*).
+Because each provider is a separate account, their rate limits are independent
+buckets — so total free capacity stacks instead of sharing one ceiling.
 
 Design notes
 ------------
@@ -89,17 +90,14 @@ def _openrouter_headers() -> dict[str, str]:
 def _cloud_chain(tier: ModelTier) -> list[LLMEndpoint]:
     """Ordered failover chain across the free cloud providers.
 
-    Only providers whose API key is configured are included, so the chain
-    degrades gracefully (set one key or all three).
+    The order comes from LLM_CHAIN_ORDER_STANDARD / LLM_CHAIN_ORDER_FAST and the
+    models from LLM_<PROVIDER>_MODEL_<TIER>, all set in Render's environment, so
+    a retired or now-paid model is swapped or moved to the back without a deploy
+    (BUG-013). A provider left out of the order is not used; one whose API key is
+    not set is skipped, so the chain degrades gracefully.
 
-    Ordering is tier-aware:
-      - STANDARD (generation + agent): Cerebras → Groq → OpenRouter. Cerebras'
-        gpt-oss-120b leads for its low-latency, tool-capable inference.
-      - FAST (classify / rewrite / summarise): Groq → Cerebras → OpenRouter.
-        Groq's llama-3.1-8b-instant is a small NON-reasoning model, so it emits
-        its one-word answer instantly. The gpt-oss models are reasoning models
-        that "think" before answering, so on this hot path they sit behind it as
-        backups (and get reasoning_effort=low from the classifier when reached).
+    Defaults: STANDARD (generation + agent) Cerebras → Groq → OpenRouter;
+    FAST (classify / rewrite / summarise) Groq → Cerebras → OpenRouter.
     """
     standard = tier is ModelTier.STANDARD
 
@@ -136,20 +134,20 @@ def _cloud_chain(tier: ModelTier) -> list[LLMEndpoint]:
             provider="openrouter",
             base_url="https://openrouter.ai/api/v1",
             api_key=settings.OPENROUTER_API_KEY,
-            model=llm_config.model_for_tier(tier),  # existing OpenRouter tier map
+            model=(
+                settings.LLM_OPENROUTER_MODEL_STANDARD
+                if standard
+                else settings.LLM_OPENROUTER_MODEL_FAST
+            ),
             extra_headers=_openrouter_headers(),
         )
         if settings.OPENROUTER_API_KEY
         else None
     )
 
-    # FAST prefers Groq's non-reasoning llama first; STANDARD keeps Cerebras first.
-    ordered = (
-        [cerebras, groq, openrouter]
-        if standard
-        else [groq, cerebras, openrouter]
-    )
-    return [ep for ep in ordered if ep is not None]
+    endpoints = {"cerebras": cerebras, "groq": groq, "openrouter": openrouter}
+    order = settings.LLM_CHAIN_ORDER_STANDARD if standard else settings.LLM_CHAIN_ORDER_FAST
+    return [endpoints[name] for name in order if endpoints[name] is not None]
 
 
 def _configured_endpoint(tier: ModelTier) -> LLMEndpoint:

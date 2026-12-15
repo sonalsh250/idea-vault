@@ -24,13 +24,11 @@ from app.core.llm_config import llm_config  # singleton — same object used in 
 
 
 async def _call_with_retry(fn, *args, retries: int = 3, **kwargs):
-    """Retry an async OpenAI call on 429 with exponential backoff + model fallback.
+    """Retry an async OpenAI call on 429 with exponential backoff.
 
-    Free-tier OpenRouter models (Gemma via Google AI Studio) are aggressively
-    rate-limited upstream. On 429, we:
-      1. Retry up to `retries` times with 2/4/8s backoff.
-      2. If still failing and a fallback_model is configured, switch to it.
-    Production code uses the same pattern so spikes don't crash the API.
+    Free-tier OpenRouter models are aggressively rate-limited upstream. On 429,
+    retry up to `retries` times with 2/4/8s backoff. (Production does not retry
+    one model: app/core/llm_client.py fails over to the next provider instead.)
     """
     last_exc: RateLimitError | None = None
     for attempt in range(1, retries + 1):
@@ -43,13 +41,6 @@ async def _call_with_retry(fn, *args, retries: int = 3, **kwargs):
             wait = 2 ** attempt  # 2s, 4s, 8s
             print(f"\n  [retry {attempt}/{retries}] rate-limited — waiting {wait}s...", flush=True)
             await asyncio.sleep(wait)
-
-    # All retries exhausted — try fallback model if available
-    fallback = llm_config.fallback_model
-    if fallback and kwargs.get("model") != fallback:
-        print(f"\n  [fallback] primary rate-limited, switching to {fallback}...", flush=True)
-        kwargs["model"] = fallback
-        return await fn(*args, **kwargs)
 
     raise last_exc  # type: ignore[misc]
 
@@ -213,9 +204,8 @@ def _print_error(label: str, exc: BaseException) -> None:
         print("    Fix      : check OPENROUTER_API_KEY / OPENAI_API_KEY in .env")
 
     elif isinstance(exc, RateLimitError):
-        print("  ✗ Rate limited — all retries + fallback exhausted")
+        print("  ✗ Rate limited — all retries exhausted")
         print(f"    Model    : {llm_config.model}")
-        print(f"    Fallback : {llm_config.fallback_model or 'none configured'}")
         print("    Fix      : wait a few minutes, or add a paid key to bypass shared limits")
 
     elif isinstance(exc, APIConnectionError):
