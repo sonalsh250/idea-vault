@@ -23,6 +23,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🟡 In progress |
 | BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
 | BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
+| BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
 
 ---
 
@@ -844,6 +845,57 @@ frontend. Nothing needs to change on Render: `INTERNAL_API_URL` is already set t
 **Guarding tests** (`frontend/tests/api/auth-routes.test.ts`, one set per route; 6 of the 9 failed on
 the old code): "calls the backend at INTERNAL_API_URL and forwards the body", "ignores the old
 BACKEND_URL name", "passes the backend's error (status + detail) through unchanged".
+
+---
+
+## BUG-016 — Users' ideas and chat messages are written in plain text to the production logs
+- **Severity:** Medium
+- **Status:** 🔴 Open
+- **Found:** 2026-12-15, reading the live backend logs on Render while testing the local embedding
+  model (BUG-013)
+- **Where:** `backend/app/main.py:28` (log level), and these log lines:
+
+| File and line | Level | What it writes |
+|---|---|---|
+| `app/api/ideas.py:39` | DEBUG | The idea's title and summary (first 40 characters each) |
+| `app/services/intent_classifier.py:207` | DEBUG | The user's chat message and the classifier's answer |
+| `app/services/intent_classifier.py:341` | DEBUG | The user's chat message and the route classifier's answer |
+| `app/ai/query_decomposer.py:65` | DEBUG | The user's chat message and its parts |
+| `app/ai/query_decomposer.py:108` | **INFO** | The whole user message when it has several parts |
+| `app/services/agentic_ai/agent_service.py:107` | **WARNING** | The agent's raw tool arguments (can contain idea text) when they are not valid JSON |
+
+**What happens**
+Whatever users write, in an idea or a chat message, appears in the backend logs in plain text. The
+live logs on 2026-12-15 showed an idea about a skincare routine naming prescription treatments, and
+the chat question about it, word for word.
+
+**Why**
+`main.py` sets the app's log level to DEBUG with the comment "DEBUG in dev; raise to INFO in prod",
+but nothing raises it, so production logs at DEBUG. Raising the level alone is not enough: two of the
+lines above log user text at INFO and WARNING.
+
+**Who is affected**
+Every user, in production, today. Only someone who can read the backend logs (the Render dashboard,
+or any log export added later) can see them. Ideas can hold personal or health details, so this
+breaks the charter rule "keep logs structured and safe (no secrets/PII leakage)". Related: BUG-012
+(one-time codes in the access log). Langfuse traces also hold prompts, but that is their purpose and
+is controlled separately; Sentry is already set up not to send prompts or bodies.
+
+**How it was found**
+Reading the Render backend logs after saving a test idea and asking the chat about it.
+
+**Fix**
+Not fixed yet. Suggested:
+1. Read the log level from the environment (for example `LOG_LEVEL`, default INFO in production) so
+   DEBUG is only switched on deliberately.
+2. Change the INFO and WARNING lines above to log facts about the text (its length, the number of
+   parts, the idea id, the chosen intent) instead of the text itself; do the same for the DEBUG lines,
+   so turning DEBUG on for a while does not leak content either.
+3. Add a test that sends an idea and a chat message with a marker word and fails if the marker
+   appears in any captured log line.
+
+**Tested end to end** — to do once fixed.
+**Guarding test:** to do.
 
 ---
 
