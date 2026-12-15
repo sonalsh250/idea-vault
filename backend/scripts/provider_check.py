@@ -14,7 +14,10 @@ offers right now (OpenRouter: free ones only) to help pick replacements.
 
 Each failure is labelled: retired model (404), no credit (402), bad key (401/403),
 rate limited (429), provider error (5xx) or network error. Key values are never
-printed. Exits 1 when any configured check fails or a tier has no endpoint at all.
+printed. Runs daily as the provider canary: it exits 1 only when users are affected
+or about to be (a tier with no working model, a failing first choice, or failing
+embeddings); a failing backup is a warning, and providers named in
+PROVIDER_CHECK_PARKED are reported but never counted (scripts/provider_check_rules.py).
 
 The chains come from app.core.llm_client, so this checks exactly what production
 uses; model overrides come from the same env settings the app reads.
@@ -36,6 +39,13 @@ from app.core.config import settings  # noqa: E402
 from app.core.llm_client import LLMEndpoint, _cloud_chain  # noqa: E402
 from app.core.llm_config import ModelTier  # noqa: E402
 from app.services.embedding_service import _HF_MODEL  # noqa: E402
+from scripts.provider_check_rules import (  # noqa: E402
+    EndpointResult,
+    evaluate,
+    first_choice,
+    parse_parked,
+    role,
+)
 
 _SECRETS = [
     settings.OPENROUTER_API_KEY,
@@ -181,9 +191,21 @@ def _check_embeddings() -> str:
         return f"FAIL, {label}{_scrub(str(exc))}"
 
 
+def _listed(value: str) -> bool | None:
+    """'yes' → True, 'NO, …' → False, 'FAIL, …' (list not fetched) → None."""
+    if value == "yes":
+        return True
+    return False if value.startswith("NO") else None
+
+
 def main() -> int:
     lines = ["## Provider check", ""]
-    failed = False
+
+    try:
+        parked = parse_parked(os.environ.get("PROVIDER_CHECK_PARKED", ""))
+    except ValueError as exc:
+        print(f"::error::{exc}")
+        return 1
 
     keys = {
         "Cerebras": settings.CEREBRAS_API_KEY,
@@ -195,54 +217,68 @@ def main() -> int:
     lines.append("Keys configured: " + ", ".join(n for n in keys if n not in missing))
     if missing:
         lines.append(f"Keys missing (skipped): {', '.join(missing)}")
+    lines.append("Parked on purpose (reported, never a failure): " + (", ".join(sorted(parked)) or "none"))
     lines.append("")
 
-    lines += ["| Tier | Order | Provider | Model | In model list | 1-token call |", "|---|---|---|---|---|---|"]
-    results: dict[tuple[str, str], tuple[str, str]] = {}
-    tier_ok: dict[str, bool] = {}
+    # Check every slot; the same model in both tiers is called once.
+    checked: dict[tuple[str, str], tuple[str, str]] = {}
+    rows: list[tuple[EndpointResult, str, str]] = []
+    tiers = (ModelTier.FAST.value, ModelTier.STANDARD.value)
     for tier in (ModelTier.FAST, ModelTier.STANDARD):
-        chain = _cloud_chain(tier)
-        tier_ok[tier.value] = False
-        if not chain:
-            lines.append(f"| {tier.value} | – | – | – | – | FAIL, chain is empty (no keys) |")
-            failed = True
-            continue
-        for position, endpoint in enumerate(chain, start=1):
+        for position, endpoint in enumerate(_cloud_chain(tier), start=1):
             key = (endpoint.provider, endpoint.model)
-            if key not in results:  # same model in both tiers: check it once
-                results[key] = _check_endpoint(endpoint)
-            listed, call = results[key]
-            if call == "ok":
-                tier_ok[tier.value] = True
-            if call != "ok" or listed != "yes":
-                failed = True
-            lines.append(
-                f"| {tier.value} | {position} | {endpoint.provider} | `{endpoint.model}` | {listed} | {call} |"
+            if key not in checked:
+                checked[key] = _check_endpoint(endpoint)
+            listed, call = checked[key]
+            result = EndpointResult(
+                tier.value, position, endpoint.provider, endpoint.model,
+                listed=_listed(listed), answered=call == "ok",
             )
+            rows.append((result, listed, call))
 
+    results = [r for r, _, _ in rows]
     embeddings = _check_embeddings()
-    if not embeddings.startswith("ok"):
-        failed = True
+    verdict = evaluate(results, embeddings_ok=embeddings.startswith("ok"), parked=parked, tiers=tiers)
 
     lines += [
-        "",
-        f"**Embeddings** ({settings.EMBEDDING_PROVIDER}, `{_HF_MODEL}`): {embeddings}",
-        "",
-        "**Chat usable per tier** (at least one model answered): "
-        + ", ".join(f"{t} {'yes' if ok else 'NO'}" for t, ok in tier_ok.items()),
-        "",
-        "Result: " + ("some checks failed, see the rows marked FAIL or NO." if failed else "all checks passed."),
-        "",
+        "| Tier | Order | Role | Provider | Model | In model list | 1-token call |",
+        "|---|---|---|---|---|---|---|",
     ]
+    for tier in tiers:
+        chain = [r for r in results if r.tier == tier]
+        first = first_choice(chain, parked)
+        tier_rows = [row for row in rows if row[0].tier == tier]
+        if not tier_rows:
+            lines.append(f"| {tier} | – | – | – | – | – | FAIL, chain is empty (no keys) |")
+        for result, listed, call in tier_rows:
+            lines.append(
+                f"| {tier} | {result.position} | {role(result, first, parked)} | {result.provider} "
+                f"| `{result.model}` | {listed} | {call} |"
+            )
+
+    lines += ["", f"**Embeddings** ({settings.EMBEDDING_PROVIDER}, `{_HF_MODEL}`): {embeddings}", ""]
+    if verdict.ok:
+        result_line = "✅ **Healthy**" + (f", with {len(verdict.warnings)} warning(s)" if verdict.warnings else "")
+    else:
+        result_line = "❌ **Action needed**: users are affected or about to be"
+    lines += [f"**Result:** {result_line}", ""]
+    for title, items in (("Failures", verdict.failures), ("Warnings", verdict.warnings), ("Parked", verdict.notes)):
+        if items:
+            lines += [f"**{title}**", ""] + [f"- {item}" for item in items] + [""]
     lines += _available_models_lines()
 
     report = "\n".join(lines)
     print(report)
+    # GitHub Actions annotations: shown on the run page and in the failure email.
+    for item in verdict.failures:
+        print(f"::error::{item}")
+    for item in verdict.warnings:
+        print(f"::warning::{item}")
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as fh:
             fh.write(report + "\n")
-    return 1 if failed else 0
+    return 0 if verdict.ok else 1
 
 
 if __name__ == "__main__":
