@@ -6,7 +6,7 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Cloud providers that can appear in LLM_CHAIN_ORDER_* (see app/core/llm_client.py).
-LLM_CHAIN_PROVIDERS = ("cerebras", "groq", "openrouter")
+LLM_CHAIN_PROVIDERS = ("cerebras", "groq", "openrouter", "gemini")
 # Embedding providers (see app/services/embedding_service.py).
 EMBEDDING_PROVIDERS = ("local", "huggingface")
 
@@ -138,6 +138,9 @@ class Settings(BaseSettings):
     # is safe to enable incrementally (set one key, or all three).
     GROQ_API_KEY: str = ""
     CEREBRAS_API_KEY: str = ""
+    # Google Gemini through its OpenAI-compatible endpoint (free key from Google AI Studio).
+    # Free-tier data may be used by Google to improve its products.
+    GEMINI_API_KEY: str = ""
     # Groq's llama-3.3-70b-versatile intermittently returns HTTP 400
     # `tool_use_failed` on the agent — its tool-call output fails Groq's strict
     # server-side validator. gpt-oss-120b is a Groq production model that's
@@ -154,10 +157,14 @@ class Settings(BaseSettings):
     LLM_CEREBRAS_MODEL_FAST: str = "gpt-oss-120b"
     LLM_OPENROUTER_MODEL_STANDARD: str = "openai/gpt-oss-120b:free"
     LLM_OPENROUTER_MODEL_FAST: str = "openai/gpt-oss-20b:free"
-    # Failover order per tier: comma-separated names from cerebras, groq, openrouter.
+    # Google's "-latest" aliases follow its current Flash models; pin an exact model on
+    # Render if one behaves better. Flash-Lite has the most free daily requests (FAST).
+    LLM_GEMINI_MODEL_STANDARD: str = "gemini-flash-latest"
+    LLM_GEMINI_MODEL_FAST: str = "gemini-flash-lite-latest"
+    # Failover order per tier: comma-separated names from cerebras, groq, openrouter, gemini.
     # A provider left out is not used; one without an API key is skipped.
-    LLM_CHAIN_ORDER_STANDARD: Annotated[list[str], NoDecode] = ["cerebras", "groq", "openrouter"]
-    LLM_CHAIN_ORDER_FAST: Annotated[list[str], NoDecode] = ["groq", "cerebras", "openrouter"]
+    LLM_CHAIN_ORDER_STANDARD: Annotated[list[str], NoDecode] = ["cerebras", "groq", "openrouter", "gemini"]
+    LLM_CHAIN_ORDER_FAST: Annotated[list[str], NoDecode] = ["groq", "cerebras", "openrouter", "gemini"]
 
     # Free models are retired or turned paid without notice, so every cloud model
     # name and the failover order are set in Render's environment (no deploy needed).
@@ -170,6 +177,8 @@ class Settings(BaseSettings):
         "LLM_CEREBRAS_MODEL_FAST",
         "LLM_OPENROUTER_MODEL_STANDARD",
         "LLM_OPENROUTER_MODEL_FAST",
+        "LLM_GEMINI_MODEL_STANDARD",
+        "LLM_GEMINI_MODEL_FAST",
     )
     @classmethod
     def require_model_name(cls, v: str) -> str:
@@ -189,10 +198,10 @@ class Settings(BaseSettings):
     @classmethod
     def validate_chain_order(cls, v: list[str]) -> list[str]:
         if not v:
-            raise ValueError("needs at least one provider: cerebras, groq or openrouter")
+            raise ValueError(f"needs at least one provider: {', '.join(LLM_CHAIN_PROVIDERS)}")
         unknown = [name for name in v if name not in LLM_CHAIN_PROVIDERS]
         if unknown:
-            raise ValueError(f"unknown provider(s) {unknown}; use cerebras, groq or openrouter, comma-separated")
+            raise ValueError(f"unknown provider(s) {unknown}; use {', '.join(LLM_CHAIN_PROVIDERS)}, comma-separated")
         if len(set(v)) != len(v):
             raise ValueError("a provider is listed more than once")
         return v

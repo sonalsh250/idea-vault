@@ -69,7 +69,7 @@ limits would make PRs flaky); Alembic before the first destructive schema change
 
 ## 3. What we built, area by area
 
-### 3.1 Backend tests — 317 tests
+### 3.1 Backend tests — 328 tests
 **What.** `pytest` unit tests (no I/O) plus integration tests against real throwaway Postgres 16,
 Redis 7 and Mongo 7 (`docker-compose.test.yml`). Only external boundaries are faked: LLM providers,
 embeddings, Cloudinary, Resend. A network guard fails any test that tries to reach the internet.
@@ -268,7 +268,7 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 
 | Metric | Value | Measured |
 |---|---|---|
-| Backend tests | 317 (unit + integration), ~43 s | 2026-12-15 |
+| Backend tests | 328 (unit + integration), ~43 s | 2026-12-15 |
 | Backend coverage | floor **68 %** in CI; last measured 69.5 % | 2026-12-15 |
 | Frontend tests | 107, ~6 s | 2026-12-15 |
 | Frontend coverage | floors 45 / 40 / 38 / 47 (statements / branches / functions / lines); measured 45.9 % statements | 2026-12-15 |
@@ -320,5 +320,8 @@ warning, and providers parked on purpose (`PROVIDER_CHECK_PARKED`) are reported,
 - [ ] One suite per existing AI feature, in the order above (intent + guardrails first)
 - [ ] Deterministic eval gating CI
 - [x] Provider canary: `provider-check.yml` runs daily; red only when users are affected (BUG-013)
+- [x] Gemini added as a fourth provider (OpenAI-compatible endpoint, `GEMINI_API_KEY`,
+  `LLM_GEMINI_MODEL_<TIER>`), placed third: Groq → OpenRouter → Gemini → Cerebras (parked).
+  Which provider goes first is for the Phase 7 evals to decide, on Idea Vault's own data
 - [ ] `evals.yml`: scheduled live eval (needs repo secrets)
 - **Exit:** first live baseline recorded; canary proven to go red when a model ID is made invalid.

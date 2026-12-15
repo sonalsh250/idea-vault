@@ -9,7 +9,7 @@ Cerebras while it asks for payment) are reported, never counted as failures.
 
 import pytest
 
-from scripts.provider_check_rules import EndpointResult, evaluate, parse_parked
+from scripts.provider_check_rules import EndpointResult, evaluate, is_listed, parse_parked
 
 TIERS = ("fast", "standard")
 
@@ -138,6 +138,7 @@ def test_failing_embeddings_are_red():
         ("", frozenset()),
         ("cerebras", frozenset({"cerebras"})),
         (" Cerebras , groq ", frozenset({"cerebras", "groq"})),
+        ("gemini", frozenset({"gemini"})),
     ],
 )
 def test_parked_setting_accepts_known_provider_names(raw, expected):
@@ -147,3 +148,16 @@ def test_parked_setting_accepts_known_provider_names(raw, expected):
 def test_parked_setting_rejects_unknown_names():
     with pytest.raises(ValueError, match="openai"):
         parse_parked("cerebras,openai")
+
+
+# ── "In model list" for providers whose list adds a prefix ────────────────────
+@pytest.mark.parametrize(
+    ("model", "ids", "expected"),
+    [
+        ("openai/gpt-oss-20b", {"openai/gpt-oss-20b"}, True),
+        ("gemini-flash-latest", {"models/gemini-flash-latest"}, True),  # Gemini lists "models/<id>"
+        ("gemini-flash-latest", {"models/gemini-pro-latest"}, False),
+    ],
+)
+def test_model_is_found_in_the_list_with_or_without_the_models_prefix(model, ids, expected):
+    assert is_listed(model, ids) is expected

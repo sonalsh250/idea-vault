@@ -43,6 +43,7 @@ from scripts.provider_check_rules import (  # noqa: E402
     EndpointResult,
     evaluate,
     first_choice,
+    is_listed,
     parse_parked,
     role,
 )
@@ -51,6 +52,7 @@ _SECRETS = [
     settings.OPENROUTER_API_KEY,
     settings.GROQ_API_KEY,
     settings.CEREBRAS_API_KEY,
+    settings.GEMINI_API_KEY,
     settings.HUGGINGFACE_API_TOKEN,
 ]
 
@@ -124,6 +126,14 @@ def _available_models_lines() -> list[str]:
             # OpenRouter lists hundreds of paid models; show only the free ones.
             models = [m for m in models if _is_free_openrouter(m)]
             title = f"**openrouter** ({len(models)} free models; *tools* = supports tool calling)"
+        elif provider == "gemini":
+            # Gemini also lists embedding, image and audio models; show the chat ("gemini-") ones,
+            # without the "models/" prefix, as they are written in LLM_GEMINI_MODEL_*.
+            models = [m for m in models if m.id.removeprefix("models/").startswith("gemini-")]
+            title = (
+                f"**gemini** ({len(models)} Gemini models; the list does not say which are free — "
+                "see Google AI Studio's rate-limit page)"
+            )
         else:
             title = (
                 f"**{provider}** ({len(models)} models; the list does not say which are free, "
@@ -132,7 +142,7 @@ def _available_models_lines() -> list[str]:
         names = []
         for m in sorted(models, key=lambda m: m.id):
             params = _extra(m, "supported_parameters") or []
-            names.append(f"`{m.id}`" + (" *tools*" if "tools" in params else ""))
+            names.append(f"`{m.id.removeprefix('models/')}`" + (" *tools*" if "tools" in params else ""))
         lines += [title, "", ", ".join(names) if names else "(none)", ""]
     return lines
 
@@ -151,7 +161,7 @@ def _check_endpoint(endpoint: LLMEndpoint) -> tuple[str, str]:
     if isinstance(models, Exception):
         listed = f"FAIL, {_describe_error(models)}"
     else:
-        listed = "yes" if endpoint.model in {m.id for m in models} else "NO, not in the model list"
+        listed = "yes" if is_listed(endpoint.model, {m.id for m in models}) else "NO, not in the model list"
 
     try:
         client.chat.completions.create(
@@ -211,6 +221,7 @@ def main() -> int:
         "Cerebras": settings.CEREBRAS_API_KEY,
         "Groq": settings.GROQ_API_KEY,
         "OpenRouter": settings.OPENROUTER_API_KEY,
+        "Gemini": settings.GEMINI_API_KEY,
         "Hugging Face": settings.HUGGINGFACE_API_TOKEN,
     }
     missing = [name for name, key in keys.items() if not key]

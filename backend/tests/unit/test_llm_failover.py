@@ -72,6 +72,47 @@ def test_provider_left_out_of_the_order_is_not_used(monkeypatch):
     assert _providers(ModelTier.FAST) == ["groq", "openrouter"]
 
 
+# ── Gemini: third option, before the parked Cerebras ───────────────────────────
+FOUR = ["groq", "openrouter", "gemini", "cerebras"]
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(settings, "LLM_GEMINI_MODEL_FAST", "gemini-fast-model")
+    monkeypatch.setattr(settings, "LLM_GEMINI_MODEL_STANDARD", "gemini-standard-model")
+    monkeypatch.setattr(settings, "LLM_CHAIN_ORDER_FAST", FOUR)
+    monkeypatch.setattr(settings, "LLM_CHAIN_ORDER_STANDARD", FOUR)
+
+
+def test_gemini_is_left_out_without_its_key(gemini, monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    assert _providers(ModelTier.FAST) == ["groq", "openrouter", "cerebras"]
+
+
+def test_gemini_sits_where_the_order_puts_it(gemini):
+    assert _providers(ModelTier.FAST) == FOUR
+    assert _providers(ModelTier.STANDARD) == FOUR
+
+
+def test_gemini_uses_googles_openai_compatible_endpoint_and_tier_models(gemini):
+    fast = {ep.provider: ep for ep in llm_client._resolve_chain(ModelTier.FAST)}["gemini"]
+    standard = {ep.provider: ep for ep in llm_client._resolve_chain(ModelTier.STANDARD)}["gemini"]
+    assert fast.base_url == "https://generativelanguage.googleapis.com/v1beta/openai"
+    assert fast.api_key == "test-gemini-key"
+    assert fast.model == "gemini-fast-model"
+    assert standard.model == "gemini-standard-model"
+
+
+async def test_failover_reaches_gemini_when_groq_and_openrouter_fail(gemini, fake_llm):
+    fake_llm.script("groq", rate_limit_error())
+    fake_llm.script("openrouter", not_found_error())
+    fake_llm.script("gemini", make_response("from gemini"))
+    response = await llm_client.create_chat_completion(MESSAGES, tier=ModelTier.FAST)
+    assert response.choices[0].message.content == "from gemini"
+    assert fake_llm.providers_called() == ["groq", "openrouter", "gemini"]
+
+
 async def test_failover_follows_the_configured_order(fake_llm, monkeypatch):
     monkeypatch.setattr(settings, "LLM_CHAIN_ORDER_STANDARD", ["groq", "openrouter", "cerebras"])
     fake_llm.script("groq", not_found_error())
