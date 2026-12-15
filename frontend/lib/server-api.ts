@@ -28,7 +28,8 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-const INTERNAL_API = () =>
+/** Backend base URL (ends in /api) for server-side calls. Every BFF route uses this. */
+export const INTERNAL_API = () =>
   process.env.INTERNAL_API_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";

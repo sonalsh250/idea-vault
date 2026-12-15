@@ -21,6 +21,8 @@ Nothing here is fixed until the owner approves it.
 | BUG-011 | Backend crashes on start in production after Sentry's 3.0 release | High | 🟢 Fixed |
 | BUG-012 | One-time sign-in and email codes are written in full to the server logs | Low | 🔴 Open |
 | BUG-013 | Most AI models the app uses no longer answer (retired or now paid); embeddings out of credit | High | 🟡 In progress |
+| BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
+| BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟡 Fix in PR |
 
 ---
 
@@ -724,6 +726,118 @@ Not fixed yet. Suggested:
 `test_chain_order_is_read_from_settings`, `test_failover_follows_the_configured_order`,
 `test_invalid_chain_order_stops_startup`, `test_blank_model_name_stops_startup` (and the rest of the
 BUG-013 tests in `tests/unit/test_llm_failover.py` and `tests/unit/test_config_and_db_url.py`).
+
+---
+
+## BUG-014 — "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google)
+- **Severity:** High
+- **Status:** 🟢 Fixed 2026-12-15 (configuration only, no code change)
+- **Found:** 2026-12-15, a first-time visitor on Android Chrome; confirmed with Google's Safe Browsing
+  site status page
+- **Where:** the backend address `idea-vault-backend-…onrender.com` (the BACKEND_URL repository
+  variable); the Google sign-in start in `frontend/components/auth/LoginForm.tsx` and
+  `SignupForm.tsx` (`window.location.href = ${apiBase}/auth/google`) and
+  `GET /api/auth/google` in `backend/app/api/auth.py`
+
+**What happens**
+A visitor clicks "Continue with Google" on the site. The browser is sent to the backend's own
+address, which then sends it on to Google's sign-in page. Chrome blocks the backend address with a
+full red "Dangerous site" page, so Google sign-in cannot be used.
+
+Google's Safe Browsing site status (checked 2026-12-15):
+
+| Address | Status |
+|---|---|
+| Frontend, our own domain (`www.idea-vault.mlguppy.site`) | No unsafe content found |
+| Backend, Render's shared domain (`idea-vault-backend-…onrender.com`) | **Some pages are unsafe**: pages that "try to trick visitors into sharing personal info or downloading software" (listing dated 2026-07-13) |
+
+**Why**
+Not a new Google rule (the October 2026 "suspicious site" warning is only for Enhanced
+Protection users, and this visitor did not have it on). The backend address is on Google's
+phishing list. Most likely reason, not confirmed by Google: a fresh address on a shared free-hosting
+domain whose page immediately redirects to Google's sign-in looks exactly like a phishing page that
+steals Google passwords. Adding the site in the Google Cloud Console (OAuth) does not affect this.
+
+**Who is affected**
+Every visitor who uses Google sign-in, in production, today. Email and password sign-in stays on our
+own domain and is not blocked. Normal app use goes through the frontend server, not the browser, so
+it keeps working.
+
+**How it was found**
+A first-time visitor reported the red page; the address bar showed the backend address. Google's
+Safe Browsing site status confirmed the flag on the backend and a clean result for the frontend.
+
+**Fix**
+Visitors' browsers no longer go to the `onrender.com` address. The backend got its own subdomain of
+our domain, `api.idea-vault.mlguppy.site` (a Render custom domain, free within the Hobby plan's two
+included domains). No request for a Google review was needed, because nobody's browser opens the
+flagged address any more. Steps, all configuration:
+1. Render, backend → Custom Domains: added `api.idea-vault.mlguppy.site` (verified, certificate issued).
+2. Namecheap DNS: `CNAME api.idea-vault → idea-vault-backend-…onrender.com`.
+3. Google Cloud Console, OAuth client: added the redirect URI
+   `https://api.idea-vault.mlguppy.site/api/auth/google/callback`; removed the onrender one and an
+   unused one on the frontend domain; removed the backend onrender address from Authorized domains.
+4. Render, backend: `GOOGLE_REDIRECT_URI` set to the new callback address.
+5. Render, frontend: `NEXT_PUBLIC_API_URL` set to `https://api.idea-vault.mlguppy.site/api` and
+   rebuilt (the value is built into the browser code). `INTERNAL_API_URL` (server to server) left as it was.
+6. GitHub: repository variable `BACKEND_URL` set to the new address (used by CD and keep-alive).
+
+**Tested end to end** (2026-12-15)
+
+| Check | Before | After |
+|---|---|---|
+| "Continue with Google" on a phone that had seen the warning | Red "Dangerous site" page | No warning; signed in |
+| Same on a phone that had never opened the site | – | No warning; signed in |
+| Own phone and laptop, private windows | – | No warning; signed in, dashboard shown |
+| Google's sign-in page `redirect_uri` | `…onrender.com/api/auth/google/callback` | `https://api.idea-vault.mlguppy.site/api/auth/google/callback` |
+| `https://api.idea-vault.mlguppy.site/health` | – | `{"status":"ok", …}` |
+| Keep-alive workflow on the new `BACKEND_URL` | – | Green |
+
+The old onrender address still works and stays flagged; that is harmless now, as only servers call it.
+
+**Guarding test:** none in code, because the fix is configuration. If the app ever moves host again,
+the rule is: a visitor's browser must only ever open our own domain.
+
+---
+
+## BUG-015 — Forgot password, reset password and "resend verification email" call a Docker-only address in production
+- **Severity:** High
+- **Status:** 🟡 Fix approved and in a PR, 2026-12-15 (not yet deployed or tried on the live site)
+- **Found:** 2026-12-15, while checking every place the backend address is used (BUG-014)
+- **Where:** `frontend/app/api/auth/forgot-password/route.ts`, `reset-password/route.ts` and
+  `resend-verification/route.ts` (line 3 of each)
+
+**What happens**
+Three frontend server routes find the backend with `process.env.BACKEND_URL`, and fall back to
+`http://backend:8000` when it is not set. That address only exists inside local Docker Compose.
+Render's frontend has no `BACKEND_URL` (checked 2026-12-15: it has `INTERNAL_API_URL` and
+`NEXT_PUBLIC_API_URL`), so in production these calls almost certainly fail. A user who asks for a
+password reset, sets a new password, or asks for a new verification email most likely gets an error
+and no email.
+
+**Why**
+Same mistake as the earlier verify-email bug: `BACKEND_URL` is an old name. The verify-email route
+was fixed to use `INTERNAL_API_URL` → `NEXT_PUBLIC_API_URL` like every other route (its comment
+explains this), but these three were not updated.
+
+**Who is affected**
+Anyone who forgets their password, or needs a new verification email, in production.
+
+**How it was found**
+Reading the code: these are the only routes still using `BACKEND_URL`. No test covers them.
+
+**Fix**
+The three routes now find the backend with the shared `INTERNAL_API()` helper from
+`frontend/lib/server-api.ts` (`INTERNAL_API_URL`, then `NEXT_PUBLIC_API_URL`), the same lookup every
+other route uses, and call `/auth/<route>` on it. `BACKEND_URL` is no longer read anywhere in the
+frontend. Nothing needs to change on Render: `INTERNAL_API_URL` is already set there.
+
+**Tested end to end** — to do after deploy: on the live site, "Forgot password" should send the email
+and "Resend verification email" should succeed.
+
+**Guarding tests** (`frontend/tests/api/auth-routes.test.ts`, one set per route; 6 of the 9 failed on
+the old code): "calls the backend at INTERNAL_API_URL and forwards the body", "ignores the old
+BACKEND_URL name", "passes the backend's error (status + detail) through unchanged".
 
 ---
 

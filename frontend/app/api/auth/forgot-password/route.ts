@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const BACKEND = process.env.BACKEND_URL ?? "http://backend:8000";
+import { INTERNAL_API } from "@/lib/server-api";
 
 /**
  * POST /api/auth/forgot-password
@@ -12,7 +12,7 @@ const BACKEND = process.env.BACKEND_URL ?? "http://backend:8000";
 export async function POST(req: NextRequest) {
   const body = await req.json();
 
-  const res = await fetch(`${BACKEND}/api/auth/forgot-password`, {
+  const res = await fetch(`${INTERNAL_API()}/auth/forgot-password`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

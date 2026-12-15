@@ -25,7 +25,7 @@ export default defineConfig({
       exclude: ["components/ui/**"],
       // Coverage may only go up: floors are today's measured values rounded down
       // (Readme/pipeline.md §6 Numbers). Raise them as tests are added.
-      thresholds: { statements: 44, branches: 40, functions: 36, lines: 45 },
+      thresholds: { statements: 45, branches: 40, functions: 38, lines: 47 },
     },
   },
 });

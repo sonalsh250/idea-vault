@@ -1,6 +1,6 @@
 # The quality gate. Every pull request into main (and every push to main) runs:
 #   backend   – lint + 286 unit/integration tests on throwaway databases (coverage floor)
-#   frontend  – lint + type-check + 98 unit tests (coverage floor) + production build
+#   frontend  – lint + type-check + 107 unit tests (coverage floor) + production build
 #   e2e       – the whole app in Docker + 4 Playwright journeys and 2 smoke checks
 #   secrets   – gitleaks over the full git history
 #   audit     – fails on any known-vulnerable Python package or high/critical npm advisory
