@@ -309,10 +309,12 @@ model-list entry and a 1-token call, plus the embeddings. It is red only when us
 warning, and providers parked on purpose (`PROVIDER_CHECK_PARKED`) are reported, never counted.
 
 **Before the evals** (found while fixing BUG-013; do these first)
-- [ ] **One trace per chat message.** Today one message creates 3–4 separate Langfuse traces (route
-  classifier, intent classifier, rewriter, answer), so a bad answer cannot be followed through its
-  steps. Group them under one trace per message (`create_chat_completion` already accepts
-  `trace_id`). This helps debugging and live evals more than sessions do.
+- [x] **One trace per chat message** (done on `idea-vault-eval-phase7`). The message's single
+  `trace_id` now reaches the query rewriter and the intent classifier (named `query-rewrite` and
+  `intent-classify`) as well as the answer, so a bad answer can be followed through its steps.
+  Not done on purpose: the route classifier (it runs in the separate agent-vs-RAG endpoint, with
+  no trace of its own to join) and the history summarizer (it runs after the reply, in the
+  background) — follow-ups. Needs a look in Langfuse after the next deploy: one trace per message.
 - [ ] **Sessions (optional, smaller).** Langfuse's Sessions and Users pages are empty because the
   chat's session and user ids are sent as plain metadata (`session_id`, `user_id`). Langfuse
   builds them from its own names (`langfuse_session_id`, `langfuse_user_id` in the OpenAI

@@ -149,7 +149,7 @@ class QueryIntent(str, Enum):
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
 
 
-async def classify_intent(query: str) -> QueryIntent:
+async def classify_intent(query: str, *, trace_id: str | None = None) -> QueryIntent:
     """
     Classify *query* into a QueryIntent using the configured fast/small model.
 
@@ -190,6 +190,8 @@ async def classify_intent(query: str) -> QueryIntent:
             # one-word label. Stripped automatically for the non-reasoning llama
             # primary, so it only ever applies to a gpt-oss backup endpoint.
             reasoning_effort="low",
+            trace_id=trace_id,  # group under the chat message's single trace
+            generation_name="intent-classify",
         )
     except RateLimitError:
         # Every provider is rate-limited. Default to SEMANTIC_SEARCH — the safest

@@ -66,7 +66,9 @@ def _split_query(query: str) -> list[str]:
     return cleaned
 
 
-async def decompose_and_route(query: str, user_id: str, db) -> dict:
+async def decompose_and_route(
+    query: str, user_id: str, db, *, trace_id: str | None = None
+) -> dict:
     """
     Main entry point — replaces the separate classify_intent + route_query
     calls in the chat endpoint.
@@ -99,7 +101,7 @@ async def decompose_and_route(query: str, user_id: str, db) -> dict:
 
     # ── Simple path: single sub-query → no extra overhead ──────────────────────
     if len(sub_queries) <= 1:
-        intent = await classify_intent(query)
+        intent = await classify_intent(query, trace_id=trace_id)
         context = await route_query(query, intent, user_id, db)
         context["is_compound"] = False
         return context
@@ -109,7 +111,7 @@ async def decompose_and_route(query: str, user_id: str, db) -> dict:
 
     results: list[dict] = []
     for sub in sub_queries:
-        intent = await classify_intent(sub)
+        intent = await classify_intent(sub, trace_id=trace_id)
         ctx = await route_query(sub, intent, user_id, db)
         results.append(ctx)
 
