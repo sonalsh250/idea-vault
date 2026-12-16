@@ -24,7 +24,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
 | BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
 | BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
-| BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🔴 Open |
+| BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🟡 Fix done in code, not yet checked live |
 | BUG-018 | A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal) | Medium | 🔴 Open |
 
 ---
@@ -940,7 +940,7 @@ Not fixed yet. Suggested:
 
 ## BUG-017 — Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model
 - **Severity:** Medium
-- **Status:** 🔴 Open
+- **Status:** 🟡 Fix done in code 2026-12-16, to be checked live after deploy
 - **Found:** 2026-12-15, reading the production traces in Langfuse after the BUG-013 fix
 - **Where:** `backend/app/ai/query_rewriter.py` (the call with `max_tokens=60`), very likely also
   `backend/app/ai/history_summarizer.py` (`max_tokens=160`); `backend/app/core/llm_client.py`
@@ -992,8 +992,18 @@ Not fixed yet. Suggested:
    is logged; and the rewriter/summarizer calls send `reasoning_effort`. A good first Phase 7 eval:
    a small set of follow-ups whose rewrite must never be empty.
 
-**Tested end to end** — to do once fixed (a follow-up in the live chat, then its Langfuse trace).
-**Guarding test:** to do.
+**What was done (2026-12-16)**
+- The rewriter and the summarizer now pass `reasoning_effort="low"` and allow 512 tokens (was 60 and
+  160), the same headroom the classifiers have. Local Ollama is unchanged (no token cap).
+- An empty rewrite or summary is now logged as a warning and reported to Sentry. They still fall
+  back to the original message / the un-summarised history, as before.
+- Not done: making the failover chain try the next provider when an answer is empty (step 2 above).
+  `llm_client` is shared with the agent, whose tool-call replies have no text, so this needs its
+  own decision.
+
+**Tested end to end** — to do after deploy (a follow-up in the live chat; its `query-rewrite` trace
+should show a non-empty output and a low reasoning-token count).
+**Guarding tests:** `backend/tests/unit/test_reasoning_budget.py` (5 tests; 4 failed on the old code).
 
 ---
 

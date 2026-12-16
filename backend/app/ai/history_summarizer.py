@@ -25,6 +25,8 @@ from app.core.llm_config import LLMProvider, ModelTier, llm_config
 
 logger = logging.getLogger("app.chat")
 
+# Reasoning-model headroom: thinking counts against max_tokens (BUG-017).
+_CLOUD_MAX_TOKENS = 512
 _MAX_SUMMARY_CHARS = 600  # keep the running summary compact (fits the prompt window)
 
 _SUMMARY_SYSTEM_PROMPT = """You maintain a running summary of a conversation between a user and an assistant about the user's saved ideas in Idea Vault.
@@ -66,8 +68,10 @@ async def summarize_history(
                 {"role": "user", "content": user_block},
             ],
             tier=ModelTier.FAST,
-            max_tokens=None if llm_config.provider == LLMProvider.ollama else 160,
+            max_tokens=None if llm_config.provider == LLMProvider.ollama else _CLOUD_MAX_TOKENS,
             temperature=0,
+            # Stripped automatically for non-reasoning models (see llm_client).
+            reasoning_effort="low",
         )
     except RateLimitError:
         logger.warning("[summary] classifier rate-limited; keeping messages unsummarised")
@@ -84,5 +88,7 @@ async def summarize_history(
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
     text = text.strip("\"'").strip()
     if not text:
+        logger.warning("[summary] model returned an empty summary; keeping messages unsummarised")
+        sentry_sdk.capture_message("history summarizer returned an empty summary", level="warning")
         return None
     return text[:_MAX_SUMMARY_CHARS]
