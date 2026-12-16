@@ -106,14 +106,16 @@ async def stream_rag_sse(
     # retrieval; the ORIGINAL message is still what the answer model sees.
     search_query = message
     if history:
-        search_query = await rewrite_query(history, message)
+        search_query = await rewrite_query(history, message, trace_id=trace_id)
         if search_query != message:
             logger.info("[chat] rewrote follow-up into standalone query user=%s", user_id)
 
     # ── Step 1 + 2: Decompose → classify each part → route ────────────────────
     yield format_sse({"type": "status", "content": "Analysing your request..."})
     try:
-        context = await decompose_and_route(query=search_query, user_id=user_id, db=db)
+        context = await decompose_and_route(
+            query=search_query, user_id=user_id, db=db, trace_id=trace_id
+        )
     except Exception:
         logger.exception("[chat] decompose_and_route failed for user=%s", user_id)
         sentry_sdk.capture_exception()

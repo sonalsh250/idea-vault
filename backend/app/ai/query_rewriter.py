@@ -54,7 +54,9 @@ Rules:
 - Never invent topics that were not mentioned in the conversation."""
 
 
-async def rewrite_query(history: list[dict], message: str) -> str:
+async def rewrite_query(
+    history: list[dict], message: str, *, trace_id: str | None = None
+) -> str:
     """
     Rewrite *message* into a standalone search query using recent *history*.
 
@@ -98,6 +100,8 @@ async def rewrite_query(history: list[dict], message: str) -> str:
             tier=ModelTier.FAST,
             max_tokens=None if llm_config.provider == LLMProvider.ollama else 60,
             temperature=0,
+            trace_id=trace_id,  # group under the chat message's single trace
+            generation_name="query-rewrite",
         )
     except RateLimitError:
         logger.warning("[rewrite] classifier rate-limited; using original message")
