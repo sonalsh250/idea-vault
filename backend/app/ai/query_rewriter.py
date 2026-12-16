@@ -35,6 +35,10 @@ from app.core.llm_config import LLMProvider, ModelTier, llm_config
 logger = logging.getLogger("app.chat")
 
 _MAX_QUERY_CHARS = 200
+# The FAST model is a reasoning model (gpt-oss): its thinking counts against
+# max_tokens. 60 tokens left no room for the answer (BUG-017), so cloud calls get
+# the same headroom as the classifiers and ask for low reasoning effort.
+_CLOUD_MAX_TOKENS = 512
 # Only the most recent turns are needed to resolve references; keeps tokens low.
 _MAX_HISTORY_MESSAGES = 6
 
@@ -98,8 +102,10 @@ async def rewrite_query(
                 {"role": "user", "content": user_block},
             ],
             tier=ModelTier.FAST,
-            max_tokens=None if llm_config.provider == LLMProvider.ollama else 60,
+            max_tokens=None if llm_config.provider == LLMProvider.ollama else _CLOUD_MAX_TOKENS,
             temperature=0,
+            # Stripped automatically for non-reasoning models (see llm_client).
+            reasoning_effort="low",
             trace_id=trace_id,  # group under the chat message's single trace
             generation_name="query-rewrite",
         )
@@ -121,5 +127,8 @@ async def rewrite_query(
     # Models sometimes wrap the query in quotes — remove them.
     raw = raw.strip("\"'").strip()
     if not raw:
+        # Not a failure the chain can see, but never silent (BUG-017).
+        logger.warning("[rewrite] model returned an empty rewrite; using original message")
+        sentry_sdk.capture_message("query rewriter returned an empty rewrite", level="warning")
         return message
     return raw[:_MAX_QUERY_CHARS]

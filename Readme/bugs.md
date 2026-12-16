@@ -24,7 +24,8 @@ Nothing here is fixed until the owner approves it.
 | BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
 | BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
 | BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
-| BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🔴 Open |
+| BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🟡 Fix done in code, not yet checked live |
+| BUG-018 | A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal) | Medium | 🔴 Open |
 
 ---
 
@@ -939,7 +940,7 @@ Not fixed yet. Suggested:
 
 ## BUG-017 — Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model
 - **Severity:** Medium
-- **Status:** 🔴 Open
+- **Status:** 🟡 Fix done in code 2026-12-16, to be checked live after deploy
 - **Found:** 2026-12-15, reading the production traces in Langfuse after the BUG-013 fix
 - **Where:** `backend/app/ai/query_rewriter.py` (the call with `max_tokens=60`), very likely also
   `backend/app/ai/history_summarizer.py` (`max_tokens=160`); `backend/app/core/llm_client.py`
@@ -960,6 +961,10 @@ that thinking counts against `max_tokens`. The rewriter allows only 60 tokens an
 `reasoning_effort`, so the thinking uses up the budget and no answer is left. The intent classifiers
 are not affected: they allow 512 tokens and pass `reasoning_effort="low"`. The history summarizer
 (160 tokens, no `reasoning_effort`) very likely has the same problem; not yet confirmed in a trace.
+
+**Confirmed 2026-12-16** (production traces after the one-trace-per-message change): in a 4-message
+chat, all 3 rewrites (every message that had history) came back empty. Each shows `max_tokens` 60,
+58 reasoning tokens and 2 output tokens, i.e. the model used almost the whole budget thinking.
 
 Two things make it silent:
 - `llm_client` only moves to the next provider on an error or an empty `choices` list. An answer
@@ -987,8 +992,54 @@ Not fixed yet. Suggested:
    is logged; and the rewriter/summarizer calls send `reasoning_effort`. A good first Phase 7 eval:
    a small set of follow-ups whose rewrite must never be empty.
 
-**Tested end to end** — to do once fixed (a follow-up in the live chat, then its Langfuse trace).
-**Guarding test:** to do.
+**What was done (2026-12-16)**
+- The rewriter and the summarizer now pass `reasoning_effort="low"` and allow 512 tokens (was 60 and
+  160), the same headroom the classifiers have. Local Ollama is unchanged (no token cap).
+- An empty rewrite or summary is now logged as a warning and reported to Sentry. They still fall
+  back to the original message / the un-summarised history, as before.
+- Not done: making the failover chain try the next provider when an answer is empty (step 2 above).
+  `llm_client` is shared with the agent, whose tool-call replies have no text, so this needs its
+  own decision.
+
+**Tested end to end** — to do after deploy (a follow-up in the live chat; its `query-rewrite` trace
+should show a non-empty output and a low reasoning-token count).
+**Guarding tests:** `backend/tests/unit/test_reasoning_budget.py` (5 tests; 4 failed on the old code).
+
+---
+
+## BUG-018 — A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal)
+- **Severity:** Medium
+- **Status:** 🔴 Open
+- **Found:** 2026-12-16, reading production traces after the one-trace-per-message change
+- **Where:** `backend/app/services/intent_classifier.py` (the intent prompt and the `OUT_OF_SCOPE`
+  label), `backend/app/ai/chat_pipeline.py` (refusal when the intent is `OUT_OF_SCOPE`)
+
+**What happens**
+In a chat about clothing ideas, the user asked "tell me about outfits from local shop." The user had
+a saved idea about cheap outfits from a local market. The classifier labelled the message
+`OUT_OF_SCOPE`, so the fixed refusal ("I can only help you with your saved ideas and tasks…") was
+returned and no search ran. The next message, which named the idea, worked.
+
+**Why**
+The classifier sees only the one sentence (the rewritten query, or the original when the rewrite is
+empty, see BUG-017). It never sees the user's ideas or the earlier messages, so "local shop" looks
+like a general question. It is not settled whether this message should be in scope; that needs a
+written rule (strict: refuse unless clearly about ideas; lenient: refuse only clearly unrelated
+requests such as trivia or code, and let retrieval say "nothing found").
+
+**Who is affected**
+Any user who words a question about their ideas without naming the idea. Production, today.
+
+**How it was found**
+Manual test in the live chat, then the Langfuse trace for the `intent-classify` step.
+
+**Fix**
+Not fixed yet. Suggested: decide the strict/lenient rule first; add this message (and its close
+variants) as the first guardrail rows in the Phase 7 golden dataset; then adjust the prompt or give
+the classifier the recent history.
+
+**Tested end to end** — to do once fixed.
+**Guarding test:** to do (a Phase 7 guardrail eval row).
 
 ---
 

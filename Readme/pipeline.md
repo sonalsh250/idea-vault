@@ -69,7 +69,7 @@ limits would make PRs flaky); Alembic before the first destructive schema change
 
 ## 3. What we built, area by area
 
-### 3.1 Backend tests — 328 tests
+### 3.1 Backend tests — 338 tests
 **What.** `pytest` unit tests (no I/O) plus integration tests against real throwaway Postgres 16,
 Redis 7 and Mongo 7 (`docker-compose.test.yml`). Only external boundaries are faked: LLM providers,
 embeddings, Cloudinary, Resend. A network guard fails any test that tries to reach the internet.
@@ -268,7 +268,7 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 
 | Metric | Value | Measured |
 |---|---|---|
-| Backend tests | 328 (unit + integration), ~43 s | 2026-12-15 |
+| Backend tests | 338 (unit + integration), ~40 s | 2026-12-16 |
 | Backend coverage | floor **68 %** in CI; last measured 69.5 % | 2026-12-15 |
 | Frontend tests | 107, ~6 s | 2026-12-15 |
 | Frontend coverage | floors 45 / 40 / 38 / 47 (statements / branches / functions / lines); measured 45.9 % statements | 2026-12-15 |
@@ -319,12 +319,26 @@ warning, and providers parked on purpose (`PROVIDER_CHECK_PARKED`) are reported,
   chat's session and user ids are sent as plain metadata (`session_id`, `user_id`). Langfuse
   builds them from its own names (`langfuse_session_id`, `langfuse_user_id` in the OpenAI
   integration; check this against the installed SDK version before changing it).
-- [ ] **Fix BUG-017** (the query rewriter, and very likely the summarizer, get an empty answer from
-  the reasoning FAST model). Natural first eval: a follow-up's rewrite must never be empty.
+- [x] **Fix BUG-017** (code and tests done on `idea-vault-eval-phase7`; live check after deploy).
+  The rewriter and summarizer now ask for low reasoning effort with a 512-token budget, and an
+  empty answer is logged and reported to Sentry. Not done: making the failover chain try the next
+  provider on an empty answer (shared client, also used by the agent's tool calls; decide
+  separately). Natural first eval: a follow-up's rewrite must never be empty.
 - [ ] **Canary exit test:** set a GitHub repository variable to a fake model (e.g.
   `LLM_GROQ_MODEL_FAST=does-not-exist`), run the provider check, expect red, then restore it
   (GitHub only, never Render).
-- Open bugs that touch AI work: BUG-016 (user text in logs), BUG-017; BUG-012 is unrelated.
+- Open bugs that touch AI work: BUG-016 (user text in logs), BUG-017, BUG-018 (guardrail false
+  refusal); BUG-012 is unrelated.
+
+**Eval candidates seen in production (2026-12-16)** — each becomes a dataset row or a scorer
+- Follow-up rewrite must never be empty (BUG-017) — deterministic invariant, first eval.
+- "Ideas about X" worded without naming the idea must not be refused (BUG-018) — guardrail row;
+  needs the strict/lenient rule written down first.
+- Retrieval is loose: a query about clothes also returned an unrelated hairstyles idea — retrieval
+  hit-rate / precision scorer.
+- The answer added details that are not in the saved idea (a made-up price cap, a made-up hashtag,
+  a different currency than earlier turns) — faithfulness, an LLM-judged rubric.
+- Not a bug, but worth measuring: the answer model for plain greetings is the FAST tier.
 
 **Checklist**
 - [x] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list

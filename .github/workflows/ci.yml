@@ -1,5 +1,5 @@
 # The quality gate. Every pull request into main (and every push to main) runs:
-#   backend   – lint + 333 unit/integration tests on throwaway databases (coverage floor)
+#   backend   – lint + 338 unit/integration tests on throwaway databases (coverage floor)
 #               + the production image embeds with its built-in model, offline
 #   frontend  – lint + type-check + 107 unit tests (coverage floor) + production build
 #   e2e       – the whole app in Docker + 4 Playwright journeys and 2 smoke checks
