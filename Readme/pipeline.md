@@ -324,7 +324,18 @@ warning, and providers parked on purpose (`PROVIDER_CHECK_PARKED`) are reported,
 - [ ] **Canary exit test:** set a GitHub repository variable to a fake model (e.g.
   `LLM_GROQ_MODEL_FAST=does-not-exist`), run the provider check, expect red, then restore it
   (GitHub only, never Render).
-- Open bugs that touch AI work: BUG-016 (user text in logs), BUG-017; BUG-012 is unrelated.
+- Open bugs that touch AI work: BUG-016 (user text in logs), BUG-017, BUG-018 (guardrail false
+  refusal); BUG-012 is unrelated.
+
+**Eval candidates seen in production (2026-12-16)** — each becomes a dataset row or a scorer
+- Follow-up rewrite must never be empty (BUG-017) — deterministic invariant, first eval.
+- "Ideas about X" worded without naming the idea must not be refused (BUG-018) — guardrail row;
+  needs the strict/lenient rule written down first.
+- Retrieval is loose: a query about clothes also returned an unrelated hairstyles idea — retrieval
+  hit-rate / precision scorer.
+- The answer added details that are not in the saved idea (a made-up price cap, a made-up hashtag,
+  a different currency than earlier turns) — faithfulness, an LLM-judged rubric.
+- Not a bug, but worth measuring: the answer model for plain greetings is the FAST tier.
 
 **Checklist**
 - [x] Manual provider check first (`provider-check.yml` → `backend/scripts/provider_check.py`): model list
