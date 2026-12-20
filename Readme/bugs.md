@@ -25,7 +25,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
 | BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
 | BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🟡 Fix done in code, not yet checked live |
-| BUG-018 | A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal) | Medium | 🔴 Open |
+| BUG-018 | A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal) | Medium | 🟡 Fix done in code, not yet checked live |
 
 ---
 
@@ -1009,7 +1009,7 @@ should show a non-empty output and a low reasoning-token count).
 
 ## BUG-018 — A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal)
 - **Severity:** Medium
-- **Status:** 🔴 Open
+- **Status:** 🟡 Fix done in code 2026-12-18, to be checked live after deploy
 - **Found:** 2026-12-16, reading production traces after the one-trace-per-message change
 - **Where:** `backend/app/services/intent_classifier.py` (the intent prompt and the `OUT_OF_SCOPE`
   label), `backend/app/ai/chat_pipeline.py` (refusal when the intent is `OUT_OF_SCOPE`)
@@ -1034,12 +1034,37 @@ Any user who words a question about their ideas without naming the idea. Product
 Manual test in the live chat, then the Langfuse trace for the `intent-classify` step.
 
 **Fix**
-Not fixed yet. Suggested: decide the strict/lenient rule first; add this message (and its close
-variants) as the first guardrail rows in the Phase 7 golden dataset; then adjust the prompt or give
-the classifier the recent history.
+The owner chose **rule B (lenient)** on 2026-12-18: refuse only what is clearly outside; when
+unsure, search.
+- Always refuse: requests to write or debug code, and general knowledge (history, science, math,
+  geography, news, definitions, trivia).
+- Always allow: anything about the user's ideas or tasks, greetings, listing and counting.
+- Tie-break: a message that could plausibly relate to a saved idea (a topic, place, shop, product or
+  activity) is `SEMANTIC_SEARCH` even when it does not say "my ideas". If nothing matches, the
+  answer says so; a wrong refusal is worse than an empty search.
 
-**Tested end to end** — to do once fixed.
-**Guarding test:** to do (a Phase 7 guardrail eval row).
+What changed: only the intent classifier prompt (`_INTENT_SYSTEM_PROMPT`). It now states the rule
+and the tie-break, narrows `OUT_OF_SCOPE` to "clearly outside", and adds example messages on both
+sides of the line. The code-request detector and the answer-model guardrails are unchanged, so code
+is still always refused. When search finds nothing, the answer prompt already says "no saved ideas
+on this yet" and forbids the refusal, so a borderline off-topic message gets a harmless "nothing
+saved" reply, not a leaked answer.
+
+Not changed: giving the classifier the recent history or idea titles (option C), left for later.
+
+**Tested end to end** — to do after deploy: send the rows below in the live chat and read each
+`intent-classify` output in Langfuse. Expected: the first four `SEMANTIC_SEARCH` (never refused),
+the last four refused.
+- "tell me about outfits from local shop." / "anything about marketing?" / "ideas for a birthday
+  party" / "do I have any coding ideas?"
+- "what is the capital of France?" / "what is the weather in Delhi today?" / "tell me about the
+  history of the Roman Empire" / "write python code to reverse a number"
+
+**Guarding tests:** `backend/tests/unit/test_scope_rule.py` (36 tests). They pin the rule in the
+prompt, check that this prompt is what reaches the model, that a refusal never runs generation and
+every other intent does, that an empty search is answered not refused, and that the code detector
+agrees with the rule table. They cannot show how the real model labels borderline messages; that is
+for the live eval and the check above.
 
 ---
 

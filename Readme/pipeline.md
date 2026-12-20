@@ -69,7 +69,7 @@ limits would make PRs flaky); Alembic before the first destructive schema change
 
 ## 3. What we built, area by area
 
-### 3.1 Backend tests — 338 tests
+### 3.1 Backend tests — 374 tests
 **What.** `pytest` unit tests (no I/O) plus integration tests against real throwaway Postgres 16,
 Redis 7 and Mongo 7 (`docker-compose.test.yml`). Only external boundaries are faked: LLM providers,
 embeddings, Cloudinary, Resend. A network guard fails any test that tries to reach the internet.
@@ -268,7 +268,7 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 
 | Metric | Value | Measured |
 |---|---|---|
-| Backend tests | 338 (unit + integration), ~40 s | 2026-12-16 |
+| Backend tests | 374 (unit + integration), ~40 s | 2026-12-18 |
 | Backend coverage | floor **68 %** in CI; last measured 69.5 % | 2026-12-15 |
 | Frontend tests | 107, ~6 s | 2026-12-15 |
 | Frontend coverage | floors 45 / 40 / 38 / 47 (statements / branches / functions / lines); measured 45.9 % statements | 2026-12-15 |
@@ -329,6 +329,12 @@ warning, and providers parked on purpose (`PROVIDER_CHECK_PARKED`) are reported,
   (GitHub only, never Render).
 - Open bugs that touch AI work: BUG-016 (user text in logs), BUG-017, BUG-018 (guardrail false
   refusal); BUG-012 is unrelated.
+
+**Guardrail labeling rule (decided 2026-12-18, rule B)** — the rule every guardrail dataset row
+follows: refuse only what is clearly outside (code, general knowledge); when unsure, label it
+`SEMANTIC_SEARCH`. The rule table in `backend/tests/unit/test_scope_rule.py` is the seed of the
+guardrail golden dataset. Measure both errors: in-scope rows refused (target about 0) and
+off-topic rows let through.
 
 **Eval candidates seen in production (2026-12-16)** — each becomes a dataset row or a scorer
 - Follow-up rewrite must never be empty (BUG-017) — deterministic invariant, first eval.
