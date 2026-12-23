@@ -24,8 +24,10 @@ Nothing here is fixed until the owner approves it.
 | BUG-014 | "Continue with Google" shows Chrome's red "Dangerous site" page (backend address flagged by Google) | High | 🟢 Fixed |
 | BUG-015 | Forgot password, reset password and "resend verification email" call a Docker-only address in production | High | 🟢 Fixed |
 | BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
-| BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🟡 Fix done in code, not yet checked live |
-| BUG-018 | A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal) | Medium | 🟡 Fix done in code, not yet checked live |
+| BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🟢 Fixed, checked live 2026-12-23 |
+| BUG-018 | A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal) | Medium | 🟡 Classifier part works live; the two remaining refusals are fixed in code under BUG-020 |
+| BUG-020 | The answer model refuses in-scope questions when search returns loosely related ideas | Medium | 🟡 Fix done in code, not yet checked live |
+| BUG-021 | The query rewriter turns off-topic questions into questions about the vault, so the classifier never refuses them | Medium | 🟡 Fix done in code, not yet checked live |
 | BUG-019 | A refused part of a compound message is not refused: only the answer model's soft rules stop it | Medium | 🔴 Open |
 
 ---
@@ -941,7 +943,7 @@ Not fixed yet. Suggested:
 
 ## BUG-017 — Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model
 - **Severity:** Medium
-- **Status:** 🟡 Fix done in code 2026-12-16, to be checked live after deploy
+- **Status:** 🟢 Fixed, checked live 2026-12-23 (every rewrite in the production traces had a non-empty answer)
 - **Found:** 2026-12-15, reading the production traces in Langfuse after the BUG-013 fix
 - **Where:** `backend/app/ai/query_rewriter.py` (the call with `max_tokens=60`), very likely also
   `backend/app/ai/history_summarizer.py` (`max_tokens=160`); `backend/app/core/llm_client.py`
@@ -1010,7 +1012,7 @@ should show a non-empty output and a low reasoning-token count).
 
 ## BUG-018 — A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal)
 - **Severity:** Medium
-- **Status:** 🟡 Fix done in code 2026-12-18, to be checked live after deploy
+- **Status:** 🟡 Classifier part checked live 2026-12-23; two refusals remain, caused by BUG-020
 - **Found:** 2026-12-16, reading production traces after the one-trace-per-message change
 - **Where:** `backend/app/services/intent_classifier.py` (the intent prompt and the `OUT_OF_SCOPE`
   label), `backend/app/ai/chat_pipeline.py` (refusal when the intent is `OUT_OF_SCOPE`)
@@ -1099,6 +1101,80 @@ that is the weaker, prompt-only layer, and it is not measured by any test.
 which part it cannot help with; widen the splitter if the baseline shows it matters.
 
 **Guarding test:** none yet. Dataset rows with group `decomposed` label the split parts.
+
+---
+
+## BUG-020 — The answer model refuses in-scope questions when search returns loosely related ideas
+
+- **Severity:** Medium
+- **Status:** 🟡 Fix done in code 2026-12-23, to be checked live after deploy
+- **Found:** 2026-12-23, checking BUG-018 live (Langfuse export of 8 test messages)
+- **Where:** `backend/app/services/rag_service.py` (`_build_system_prompt`), the answer prompt rules in `intent_classifier.py` (`STRICT_GUARDRAILS`)
+
+**What happens**
+"anything about marketing?" and "ideas for a birthday party" were refused with "I can only help you
+with your saved ideas and tasks in Idea Vault." The classifier had labeled both `SEMANTIC_SEARCH`
+(correct). The refusal came from the answer model.
+
+**Why**
+Vector search always returns its closest ideas, even when none is related. The "NO MATCHES FOUND,
+do NOT refuse" instruction only applies when search returns zero ideas, so it never fires. With
+unrelated ideas in front of it, the answer model follows the rule "never provide information
+unrelated to the user's ideas" and prints the refusal. The same layer cannot tell "a question about
+my ideas with no matching idea" from "an off-topic question".
+
+**Who is affected**
+Any in-scope question about a topic the user has not saved, when the search returns something else.
+
+**Fix** — The classifier is the hard scope decision. For a search that returns ideas, the answer
+prompt now says the scope was already checked, that the ideas are only the closest matches, and that
+if none relates the model must say nothing is saved on this yet (never the refusal text, and never
+an answer from its own knowledge). The code and general-knowledge rules are unchanged. A relevance
+cut-off on search was not added (second option, for later).
+
+**Check after deploy:** "anything about marketing?" and "ideas for a birthday party" should get a
+"nothing saved on this yet" style answer, not the refusal.
+
+**Guarding tests:** `backend/tests/unit/test_scope_gate.py` (weak-match note present for search with
+ideas, absent for other intents, hard rules unchanged). They cannot show how the real model
+behaves; dataset rows with group `borderline` cover that in the live eval.
+
+---
+
+## BUG-021 — The query rewriter turns off-topic questions into questions about the vault
+
+- **Severity:** Medium
+- **Status:** 🟡 Fix done in code 2026-12-23, to be checked live after deploy
+- **Found:** 2026-12-23, checking BUG-018 live
+- **Where:** `backend/app/ai/query_rewriter.py`, and the order of steps in `chat_pipeline.py` (the classifier reads the rewritten query)
+
+**What happens**
+With earlier messages in the chat, "what is the capital of France?" was rewritten to "Do I have any
+ideas about France?" and "tell me about the history of the Roman Empire" to "Does the user have any
+ideas about the history of the Roman Empire?". The classifier labeled both `SEMANTIC_SEARCH`, so the
+hard layer let them through. They were still refused, but only by the answer model's soft rules,
+after a search and a full answer call were spent.
+
+**Why**
+The rewriter prompt asks for a query "grounded in the user's saved ideas", so it phrases everything
+as a vault question, and the classifier only sees that rewritten text.
+
+**Who is affected**
+Off-topic messages sent after the first message of a chat. Today the answer model stops them; if it
+ever does not, they leak.
+
+**Fix** — A scope gate in the chat pipeline: when the rewrite changed the message, the ORIGINAL
+message is classified first (trace step `scope-gate`). `OUT_OF_SCOPE` refuses at once, with no
+search and no answer call. The rewrite is still used for search only. With no history, or an
+unchanged rewrite, there is no extra call.
+
+**Check after deploy:** after a first message, send "what is the capital of France?" and "tell me
+about the history of the Roman Empire"; the trace should show a `scope-gate` step labeled
+`OUT_OF_SCOPE` and no `rag-answer` step.
+
+**Guarding tests:** `backend/tests/unit/test_scope_gate.py` (refused before search, same trace,
+the original message is classified, in-scope messages still search with the rewrite, no gate call
+without history). The real model's label for the original message is for the live eval.
 
 ---
 

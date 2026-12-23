@@ -23,7 +23,7 @@ import redis.asyncio as aioredis
 from app.ai.query_decomposer import decompose_and_route
 from app.ai.query_rewriter import rewrite_query
 from app.core.langfuse_client import new_trace_id
-from app.services.intent_classifier import SCOPE_REFUSAL, QueryIntent
+from app.services.intent_classifier import SCOPE_REFUSAL, QueryIntent, classify_intent
 from app.services.rag_service import stream_rag_response
 from app.services.session_service import save_exchange
 
@@ -110,17 +110,32 @@ async def stream_rag_sse(
         if search_query != message:
             logger.info("[chat] rewrote follow-up into standalone query user=%s", user_id)
 
+    # ── Scope gate (BUG-021) ───────────────────────────────────────────────────
+    # The rewriter phrases everything as a question about the vault ("capital of
+    # France" -> "Do I have any ideas about France?"), so a classifier that only sees
+    # the rewrite never refuses. When the rewrite changed the message, judge the
+    # ORIGINAL message first; the rewrite is used only for search.
+    scope_refused = False
+    if search_query != message:
+        scope_refused = (
+            await classify_intent(message, trace_id=trace_id, generation_name="scope-gate")
+            == QueryIntent.OUT_OF_SCOPE
+        )
+
     # ── Step 1 + 2: Decompose → classify each part → route ────────────────────
     yield format_sse({"type": "status", "content": "Analysing your request..."})
-    try:
-        context = await decompose_and_route(
-            query=search_query, user_id=user_id, db=db, trace_id=trace_id
-        )
-    except Exception:
-        logger.exception("[chat] decompose_and_route failed for user=%s", user_id)
-        sentry_sdk.capture_exception()
-        yield format_sse({"type": "error", "content": "Something went wrong. Please try again."})
-        return
+    if scope_refused:
+        context = {"intent": QueryIntent.OUT_OF_SCOPE.value, "ideas": []}
+    else:
+        try:
+            context = await decompose_and_route(
+                query=search_query, user_id=user_id, db=db, trace_id=trace_id
+            )
+        except Exception:
+            logger.exception("[chat] decompose_and_route failed for user=%s", user_id)
+            sentry_sdk.capture_exception()
+            yield format_sse({"type": "error", "content": "Something went wrong. Please try again."})
+            return
 
     # ── Hard guardrail: off-topic / general-knowledge request ──────────────────
     # The classifier judged this message to be outside Idea Vault's scope.

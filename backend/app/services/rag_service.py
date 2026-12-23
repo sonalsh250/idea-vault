@@ -164,6 +164,21 @@ def _build_system_prompt(context: dict) -> str:
             "about this topic yet, then briefly offer to help them capture one if they'd like.\n"
         )
 
+    # Search always returns its nearest ideas, even unrelated ones, so "ideas found" does
+    # not mean "ideas that match" (BUG-020). The classifier has already judged the
+    # question in scope, so unrelated ideas must produce "nothing saved on this yet",
+    # not the scope refusal. The hard rules (code, general knowledge) are unchanged.
+    weak_match_note = ""
+    if intent == "SEMANTIC_SEARCH" and context.get("ideas"):
+        weak_match_note = (
+            "\nNOTE — SCOPE ALREADY CHECKED: This is a valid, in-scope question about the "
+            "user's OWN ideas. The ideas below are only the closest search matches and may have "
+            "nothing to do with it. If none of them relates to what the user asked, tell them "
+            "warmly that they have no saved ideas about this yet, and "
+            f'do NOT output "{SCOPE_REFUSAL}". Do NOT answer the question from your own '
+            "knowledge, and only mention an idea that truly relates.\n"
+        )
+
     return f"""{compound_prefix}You are a personal idea assistant for Idea Vault.
 Your job is to help the user explore, understand, and act on their saved ideas.
 {count_fact}
@@ -175,7 +190,7 @@ RULES:
 - Be encouraging and constructive
 {status_note}
 {STRICT_GUARDRAILS}
-{no_results_note}
+{no_results_note}{weak_match_note}
 USER'S RELEVANT IDEAS:
 {ideas_text}
 
