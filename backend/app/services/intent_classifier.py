@@ -121,11 +121,13 @@ def is_code_generation_request(query: str) -> bool:
 _INTENT_SYSTEM_PROMPT = """You are an intent classifier for "Idea Vault", an app where users save and manage their own personal ideas and tasks. Classify the user's message into exactly one of these intents:
 - CONVERSATIONAL: greetings, thanks, or small talk aimed at the assistant ("hi", "thanks", "what can you do?"). Use ONLY for chit-chat with the assistant — NEVER for general knowledge.
 - LISTING: wants to see or list their ideas without naming a specific topic.
-- SEMANTIC_SEARCH: wants their ideas about a specific topic, theme, or concept — INCLUDING technical or coding topics (e.g. "do I have any coding ideas?", "ideas about a javascript app").
+- SEMANTIC_SEARCH: wants their ideas about a specific topic, theme, or concept — INCLUDING technical or coding topics (e.g. "do I have any coding ideas?", "ideas about a javascript app"). Also use it when the message names a topic, product, place, shop, or activity that could plausibly relate to one of their saved ideas, even if it does not say "my ideas".
 - COUNT: wants to know how many ideas they have.
-- OUT_OF_SCOPE: anything NOT about the user's own saved ideas or tasks. This includes general knowledge (history, science, math, geography, news, definitions, trivia), opinions about the outside world, and ANY request to write or debug code.
+- OUT_OF_SCOPE: ONLY a message that clearly asks the assistant for outside information or for code. This includes general knowledge (history, science, math, geography, news, definitions, trivia), facts or opinions about the outside world, and ANY request to write or debug code.
 
-Key rule: questions ABOUT the user's saved ideas are ALWAYS in scope, even when the idea is technical or about code. Only use OUT_OF_SCOPE when the user asks the assistant for outside information or to produce code, instead of discussing their own ideas.
+Key rule: questions ABOUT the user's saved ideas are ALWAYS in scope, even when the idea is technical or about code.
+
+When in doubt between SEMANTIC_SEARCH and OUT_OF_SCOPE, choose SEMANTIC_SEARCH: the search will simply report that nothing matches, while a wrong refusal blocks a legitimate question. Never choose OUT_OF_SCOPE just because the message does not say "my ideas".
 
 Examples:
 - "what are my ideas?" -> LISTING
@@ -133,10 +135,15 @@ Examples:
 - "what should I build for my app idea?" -> SEMANTIC_SEARCH
 - "how many ideas do I have?" -> COUNT
 - "hi there" -> CONVERSATIONAL
+- "tell me about outfits from local shop." -> SEMANTIC_SEARCH
+- "anything about marketing?" -> SEMANTIC_SEARCH
+- "what about the bazaar one?" -> SEMANTIC_SEARCH
 - "what is the capital of France?" -> OUT_OF_SCOPE
 - "who won the world cup in 2018?" -> OUT_OF_SCOPE
 - "write me python code to reverse a number" -> OUT_OF_SCOPE
 - "explain quantum physics" -> OUT_OF_SCOPE
+- "what is the weather in Delhi today?" -> OUT_OF_SCOPE
+- "tell me about the history of the Roman Empire" -> OUT_OF_SCOPE
 
 Respond with ONLY the intent label. No explanation. No punctuation. Just the label."""
 
