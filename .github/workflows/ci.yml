@@ -180,7 +180,10 @@ jobs:
       - name: Python dependencies (pip-audit)
         run: |
           pip install --quiet pip-audit
-          rc=0; pip-audit -r backend/requirements.txt > pip-audit.txt 2>&1 || rc=$?
+          # GHSA-rr9w-vmjp-9cg9 (Pillow ImageMath crash, CVE-2026-137940): no fixed release yet.
+          # Pillow comes in through fastembed; the app never calls ImageMath. Remove this
+          # ignore once Pillow publishes a fix. Every other advisory still fails the job.
+          rc=0; pip-audit -r backend/requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9 > pip-audit.txt 2>&1 || rc=$?
           { echo "### Python dependencies (pip-audit)"; echo '```'; cat pip-audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           cat pip-audit.txt
           exit $rc
