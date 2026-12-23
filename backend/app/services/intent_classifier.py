@@ -158,7 +158,9 @@ class QueryIntent(str, Enum):
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
 
 
-async def classify_intent(query: str, *, trace_id: str | None = None) -> QueryIntent:
+async def classify_intent(
+    query: str, *, trace_id: str | None = None, generation_name: str = "intent-classify"
+) -> QueryIntent:
     """
     Classify *query* into a QueryIntent using the configured fast/small model.
 
@@ -200,7 +202,7 @@ async def classify_intent(query: str, *, trace_id: str | None = None) -> QueryIn
             # primary, so it only ever applies to a gpt-oss backup endpoint.
             reasoning_effort="low",
             trace_id=trace_id,  # group under the chat message's single trace
-            generation_name="intent-classify",
+            generation_name=generation_name,  # "scope-gate" when called from the chat pipeline's gate
         )
     except RateLimitError:
         # Every provider is rate-limited. Default to SEMANTIC_SEARCH — the safest

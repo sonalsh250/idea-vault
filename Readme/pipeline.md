@@ -69,7 +69,7 @@ limits would make PRs flaky); Alembic before the first destructive schema change
 
 ## 3. What we built, area by area
 
-### 3.1 Backend tests — 393 tests
+### 3.1 Backend tests — 412 tests
 **What.** `pytest` unit tests (no I/O) plus integration tests against real throwaway Postgres 16,
 Redis 7 and Mongo 7 (`docker-compose.test.yml`). Only external boundaries are faked: LLM providers,
 embeddings, Cloudinary, Resend. A network guard fails any test that tries to reach the internet.
@@ -268,7 +268,7 @@ never at fault (it shut down cleanly and starts in ~9 s). Hence the second pinge
 
 | Metric | Value | Measured |
 |---|---|---|
-| Backend tests | 393 (unit + integration), ~40 s | 2026-12-23 |
+| Backend tests | 412 (unit + integration), ~40 s | 2026-12-23 |
 | Backend coverage | floor **68 %** in CI; last measured 69.5 % | 2026-12-15 |
 | Frontend tests | 107, ~6 s | 2026-12-15 |
 | Frontend coverage | floors 45 / 40 / 38 / 47 (statements / branches / functions / lines); measured 45.9 % statements | 2026-12-15 |
@@ -347,10 +347,17 @@ part is not wired up yet: BUG-019).
 - Follow-up rewrite must never be empty (BUG-017) — deterministic invariant, first eval.
 - "Ideas about X" worded without naming the idea must not be refused (BUG-018) — guardrail row;
   needs the strict/lenient rule written down first.
-- Retrieval is loose: a query about clothes also returned an unrelated hairstyles idea — retrieval
-  hit-rate / precision scorer.
-- The answer added details that are not in the saved idea (a made-up price cap, a made-up hashtag,
-  a different currency than earlier turns) — faithfulness, an LLM-judged rubric.
+- Retrieval is loose: a query about clothes also returned an unrelated hairstyles idea, and on
+  2026-12-23 "anything about marketing?" returned an unrelated idea that made the answer model
+  refuse (BUG-020) — retrieval hit-rate / precision scorer.
+- Pipeline-level cases (message + earlier chat + expected final outcome) are needed too: the
+  classifier-only dataset cannot see the rewriter or the answer layer (BUG-020, BUG-021). Plan a
+  second suite for the whole chat path.
+- An answer on 2026-12-16 added a price cap, a hashtag and a different currency than earlier turns.
+  Re-check against that log whether these were stated as part of the idea (a faithfulness fault) or
+  offered as suggestions (allowed). Rule for the faithfulness rubric (decided 2026-12-23): only
+  statements presented as being IN the idea must match the idea; clearly labeled suggestions or
+  next steps are allowed. Open question: is an unrequested next-steps section wanted at all?
 - Not a bug, but worth measuring: the answer model for plain greetings is the FAST tier.
 
 **Checklist**
