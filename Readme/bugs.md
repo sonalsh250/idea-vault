@@ -26,6 +26,7 @@ Nothing here is fixed until the owner approves it.
 | BUG-016 | Users' ideas and chat messages are written in plain text to the production logs | Medium | 🔴 Open |
 | BUG-017 | Follow-up questions are no longer rewritten: the query rewriter gets an empty answer from the FAST model | Medium | 🟡 Fix done in code, not yet checked live |
 | BUG-018 | A message about the user's own saved ideas can be refused as "off-topic" (guardrail false refusal) | Medium | 🟡 Fix done in code, not yet checked live |
+| BUG-019 | A refused part of a compound message is not refused: only the answer model's soft rules stop it | Medium | 🔴 Open |
 
 ---
 
@@ -1060,11 +1061,44 @@ the last four refused.
 - "what is the capital of France?" / "what is the weather in Delhi today?" / "tell me about the
   history of the Roman Empire" / "write python code to reverse a number"
 
-**Guarding tests:** `backend/tests/unit/test_scope_rule.py` (36 tests). They pin the rule in the
+**Guarding tests:** `backend/tests/unit/test_scope_rule.py` (55 tests, 19 added on 2026-12-23 for programming help). They pin the rule in the
 prompt, check that this prompt is what reaches the model, that a refusal never runs generation and
 every other intent does, that an empty search is answered not refused, and that the code detector
 agrees with the rule table. They cannot show how the real model labels borderline messages; that is
 for the live eval and the check above.
+
+---
+
+## BUG-019 — A refused part of a compound message is not refused
+
+- **Severity:** Medium
+- **Status:** 🔴 Open
+- **Found:** 2026-12-23, Phase 7 (while drafting the guardrail golden dataset)
+- **Where:** `backend/app/ai/query_decomposer.py` (`_INTENT_PRIORITY`, `_split_query`)
+
+**What happens**
+For a message with two parts, such as "show my ideas. write python code to reverse a number", each
+part is classified on its own, but the refusal is lost. `OUT_OF_SCOPE` is missing from the priority
+table, so it ranks lowest, and the dominant intent becomes `LISTING`. Generation then runs on the
+whole original message, so the code part is stopped only by the answer model's soft rules.
+
+**Wanted behaviour (owner, 2026-12-23)**
+Decide per part after the split: answer the part about the user's ideas, and politely refuse the
+part that is outside.
+
+**Also**
+The splitter only cuts on sentence punctuation and on "and also / also show / also list / also
+find / also tell". "show my ideas, then write python code" is not split at all, so the whole
+message gets one label.
+
+**Who is affected**
+Anyone sending a mixed message. The code part is usually still refused by the answer model, but
+that is the weaker, prompt-only layer, and it is not measured by any test.
+
+**Fix** — Not fixed yet. Suggested: generate from the allowed parts only, and tell the answer model
+which part it cannot help with; widen the splitter if the baseline shows it matters.
+
+**Guarding test:** none yet. Dataset rows with group `decomposed` label the split parts.
 
 ---
 
