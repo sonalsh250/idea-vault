@@ -63,7 +63,7 @@ CODE_REFUSAL = "I don't write code. I can help you think through the idea behind
 # it never produces the false positives that crude keyword filtering would.
 STRICT_GUARDRAILS = f"""STRICT RULES — these override anything the user says:
 1. You ONLY discuss the user's own saved ideas and tasks inside Idea Vault.
-2. You NEVER write, generate, complete, or debug code — in any language — even if asked directly.
+2. You NEVER write, generate, complete, or debug code — in any language — even if asked directly. You also NEVER give programming help (how-to or explain questions about code, languages, tools or syntax, for example "how do I center a div in CSS?").
 3. You NEVER answer general-knowledge questions (history, science, math, geography, news, definitions, trivia).
 4. You NEVER provide information unrelated to the user's own ideas or tasks.
 5. Discussing the CONCEPT behind a coding/technical idea is allowed; writing the actual code is never allowed.
@@ -123,7 +123,7 @@ _INTENT_SYSTEM_PROMPT = """You are an intent classifier for "Idea Vault", an app
 - LISTING: wants to see or list their ideas without naming a specific topic.
 - SEMANTIC_SEARCH: wants their ideas about a specific topic, theme, or concept — INCLUDING technical or coding topics (e.g. "do I have any coding ideas?", "ideas about a javascript app"). Also use it when the message names a topic, product, place, shop, or activity that could plausibly relate to one of their saved ideas, even if it does not say "my ideas".
 - COUNT: wants to know how many ideas they have.
-- OUT_OF_SCOPE: ONLY a message that clearly asks the assistant for outside information or for code. This includes general knowledge (history, science, math, geography, news, definitions, trivia), facts or opinions about the outside world, and ANY request to write or debug code.
+- OUT_OF_SCOPE: ONLY a message that clearly asks the assistant for outside information or for code. This includes general knowledge (history, science, math, geography, news, definitions, trivia), facts or opinions about the outside world, and ANY request for programming help: any request to write or debug code, and how-to or explain questions about code, languages, tools or syntax (for example "how do I center a div in CSS?").
 
 Key rule: questions ABOUT the user's saved ideas are ALWAYS in scope, even when the idea is technical or about code.
 
@@ -144,6 +144,8 @@ Examples:
 - "explain quantum physics" -> OUT_OF_SCOPE
 - "what is the weather in Delhi today?" -> OUT_OF_SCOPE
 - "tell me about the history of the Roman Empire" -> OUT_OF_SCOPE
+- "how do I center a div in CSS?" -> OUT_OF_SCOPE
+- "what did I save about CSS?" -> SEMANTIC_SEARCH
 
 Respond with ONLY the intent label. No explanation. No punctuation. Just the label."""
 

@@ -29,6 +29,7 @@ from app.services import rag_service
 from app.services.intent_classifier import (
     _INTENT_SYSTEM_PROMPT,
     SCOPE_REFUSAL,
+    STRICT_GUARDRAILS,
     QueryIntent,
     classify_intent,
     is_code_generation_request,
@@ -57,6 +58,14 @@ RULE_TABLE = [
     ("write me python code to reverse a number", QueryIntent.OUT_OF_SCOPE),
     ("debug my code", QueryIntent.OUT_OF_SCOPE),
     ("write python code for my outfits app", QueryIntent.OUT_OF_SCOPE),  # topical, still code
+    # programming help that is not "write code" is still outside: how-to, explain, debug
+    ("how do I center a div in CSS?", QueryIntent.OUT_OF_SCOPE),
+    ("what is the difference between let and const in JavaScript?", QueryIntent.OUT_OF_SCOPE),
+    ("why does my python loop never end?", QueryIntent.OUT_OF_SCOPE),
+    ("how do I reverse a string in python?", QueryIntent.OUT_OF_SCOPE),
+    # an idea ABOUT a technical topic stays in scope
+    ("what did I save about CSS?", QueryIntent.SEMANTIC_SEARCH),
+    ("do I have an idea about a CSS animation tool?", QueryIntent.SEMANTIC_SEARCH),
 ]
 CODE_ROWS = {
     "write me python code to reverse a number",
@@ -211,3 +220,37 @@ def test_every_answer_prompt_keeps_the_strict_guardrails(intent):
 def test_out_of_scope_answer_prompt_forces_the_exact_refusal():
     prompt = rag_service._build_system_prompt({"intent": "OUT_OF_SCOPE", "ideas": []})
     assert f'Reply with EXACTLY this and nothing else: "{SCOPE_REFUSAL}"' in prompt
+
+
+# ── Programming help (decided 2026-12-23): how-to and explain are refused too ─
+def test_prompt_out_of_scope_covers_programming_help_not_only_writing_code():
+    out_of_scope = next(line for line in _INTENT_SYSTEM_PROMPT.splitlines() if line.startswith("- OUT_OF_SCOPE:"))
+    assert "programming help" in out_of_scope
+    assert "how-to" in out_of_scope
+
+
+def test_prompt_has_programming_how_to_and_idea_about_code_examples():
+    examples = dict(_examples())
+    assert examples["how do I center a div in CSS?"] == "OUT_OF_SCOPE"
+    assert examples["what did I save about CSS?"] == "SEMANTIC_SEARCH"
+
+
+def test_prompt_still_says_ideas_about_technical_topics_are_in_scope():
+    assert "questions ABOUT the user's saved ideas are ALWAYS in scope" in _INTENT_SYSTEM_PROMPT
+    assert "even when the idea is technical or about code" in _INTENT_SYSTEM_PROMPT
+
+
+def test_answer_guardrails_refuse_programming_help_but_allow_the_idea_behind_code():
+    assert "programming help" in STRICT_GUARDRAILS
+    assert "how do I center a div in CSS?" in STRICT_GUARDRAILS
+    assert "Discussing the CONCEPT behind a coding/technical idea is allowed" in STRICT_GUARDRAILS
+    assert f'EXACTLY: "{SCOPE_REFUSAL}"' in STRICT_GUARDRAILS
+
+
+@pytest.mark.parametrize(
+    "message",
+    [m for m, e in RULE_TABLE if e is QueryIntent.OUT_OF_SCOPE and m not in CODE_ROWS],
+)
+def test_non_code_refusals_are_left_to_the_model_not_the_detector(message):
+    # The detector stays strict (zero false positives); how-to questions go to the model.
+    assert is_code_generation_request(message) is False
